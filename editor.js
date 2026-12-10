@@ -68,9 +68,11 @@
     .steps .btn svg { width: 12px; height: 12px; }
     .sel.locked { outline-color: #ff5d6c; }
     .handle { position: absolute; left: 0; top: 0; display: none; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; background: #fff; border: 1px solid #1b6fd1; border-radius: 3px; box-shadow: 0 0 0 1px rgba(255,255,255,.55); pointer-events: auto; }
-    .tag { position: absolute; left: 0; bottom: 100%; margin-bottom: 3px; padding: 2px 6px; border-radius: 4px; background: #1b6fd1; color: #fff; font: 11px/1.3 system-ui, "Segoe UI", sans-serif; white-space: nowrap; max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
+    .tag { position: absolute; left: 0; bottom: 100%; margin-bottom: 3px; padding: 2px 6px; border-radius: 4px; background: #1b6fd1; color: #fff; font: 11px/1.3 system-ui, "Segoe UI", sans-serif; white-space: nowrap; display: flex; box-sizing: border-box; max-width: 420px; overflow: hidden; }
+    .tag .tname { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .tag .tsize { flex: none; margin-left: 8px; }
     .tag.up { margin-bottom: 26px; }
-    .tag.in { bottom: auto; top: 4px; left: 4px; margin: 0; }
+    .tag.in { bottom: auto; top: 4px; margin: 0; }
     .tag.in.up { top: 27px; }
     .flag { position: absolute; left: 12px; display: none; padding: 3px 9px; border-radius: 5px; background: #1b6fd1; color: #fff; font: 11px/1.3 system-ui, "Segoe UI", sans-serif; white-space: nowrap; max-width: 420px; overflow: hidden; text-overflow: ellipsis; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
     .ui { position: fixed; pointer-events: auto; font: 12px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; color: #e6e8ee; background: #2a2c33; border: 1px solid #43464f; box-shadow: 0 10px 34px rgba(0,0,0,.5); }
@@ -388,7 +390,7 @@
 
   const newRule = element => {
     const made = dom.selectorFor(element);
-    return {
+    const rule = {
       id: LF.uid('r'),
       name: layerName(element),
       sel: made.sel,
@@ -401,6 +403,8 @@
       anchor: made.anchor,
       v: 2
     };
+    if (dom.isListRow(element)) rule.row = true;
+    return rule;
   };
 
   const ruleForElement = element => {
@@ -1426,6 +1430,20 @@
 
   const TAG_ROOM = 26;
   const TAG_GAP = 14;
+  const TAG_WIDTH = 420;
+  const TAG_EDGE = 4;
+
+  const viewWidth = () => document.documentElement.clientWidth || root.innerWidth;
+
+  const capTag = tag => {
+    tag.style.maxWidth = Math.max(Math.min(TAG_WIDTH, viewWidth() - TAG_EDGE * 2), 0) + 'px';
+  };
+
+  const fitTag = (tag, boxLeft, inside) => {
+    const base = inside ? TAG_EDGE : 0;
+    const over = Math.max(boxLeft + base + tag.offsetWidth - (viewWidth() - TAG_EDGE), 0);
+    tag.style.left = Math.max(base - over, TAG_EDGE - boxLeft) + 'px';
+  };
 
   const drawOverlay = () => {
     const rect = selectionRect();
@@ -1446,19 +1464,28 @@
       } else {
         hideHandles();
       }
-      const text = (S.selEl ? layerName(S.selEl) : '') + '   ' + Math.round(rect.width) + ' × ' + Math.round(rect.height);
+      const name = S.selEl ? layerName(S.selEl) : '';
+      const size = Math.round(rect.width) + ' × ' + Math.round(rect.height);
       const steps = Boolean(S.selEl && !S.drag && !S.passthrough);
       ui.steps.style.display = steps ? 'flex' : 'none';
-      const tagKey = text + '|' + ui.selBox.style.width + '|' + steps;
-      if (tagKey !== ui.tagKey) {
+      const boxLeft = Math.max(rect.left, -3);
+      const tagKey = [name, size, ui.selBox.style.width, steps, boxLeft, viewWidth()].join('|');
+      const moved = tagKey !== ui.tagKey;
+      if (moved) {
         ui.tagKey = tagKey;
-        ui.nameTag.textContent = text;
+        ui.nameText.textContent = name;
+        ui.sizeText.textContent = size;
+        capTag(ui.nameTag);
         ui.tagStacked = steps && ui.nameTag.offsetWidth + ui.steps.offsetWidth + TAG_GAP > Number.parseFloat(ui.selBox.style.width);
       }
       const inside = rect.top < (ui.tagStacked ? TAG_ROOM * 2 : TAG_ROOM);
       ui.nameTag.classList.toggle('up', ui.tagStacked);
       ui.nameTag.classList.toggle('in', inside);
       ui.steps.classList.toggle('in', inside);
+      if (moved || inside !== ui.tagInside) {
+        ui.tagInside = inside;
+        fitTag(ui.nameTag, boxLeft, inside);
+      }
     } else {
       ui.selBox.style.display = 'none';
       hideHandles();
@@ -1468,8 +1495,17 @@
     if (hover && hover.isConnected && !S.drag && !S.passthrough && (hover !== S.selEl || S.hoverLock)) {
       const box = hover.getBoundingClientRect();
       if (place(ui.hoverBox, box)) {
-        ui.hoverTag.textContent = layerName(hover);
-        ui.hoverTag.classList.toggle('in', box.top < 26);
+        const hoverName = layerName(hover);
+        const hoverLeft = Math.max(box.left, -3);
+        const hoverInside = box.top < TAG_ROOM;
+        const hoverKey = [hoverName, hoverLeft, hoverInside, viewWidth()].join('|');
+        ui.hoverTag.classList.toggle('in', hoverInside);
+        if (hoverKey !== ui.hoverKey) {
+          ui.hoverKey = hoverKey;
+          ui.hoverText.textContent = hoverName;
+          capTag(ui.hoverTag);
+          fitTag(ui.hoverTag, hoverLeft, hoverInside);
+        }
       } else {
         ui.hoverBox.style.display = 'none';
         if (S.hoverLock) note = offscreenNote(hover, box);
@@ -2538,11 +2574,16 @@
     ui.host = host;
     ui.shadow = shadow;
     ui.layer = h('div', { class: 'layer' });
-    ui.hoverTag = h('div', { class: 'tag' });
+    ui.hoverText = h('span', { class: 'tname' });
+    ui.hoverTag = h('div', { class: 'tag' }, ui.hoverText);
+    ui.hoverKey = '';
     ui.hoverBox = h('div', { class: 'box hover' }, ui.hoverTag);
     ui.hoverFlag = h('div', { class: 'flag' });
-    ui.nameTag = h('div', { class: 'tag' });
+    ui.nameText = h('span', { class: 'tname' });
+    ui.sizeText = h('span', { class: 'tsize' });
+    ui.nameTag = h('div', { class: 'tag' }, ui.nameText, ui.sizeText);
     ui.tagKey = '';
+    ui.tagInside = false;
     ui.handles = HANDLES.map(name => {
       const node = h('div', { class: 'handle', 'data-handle': name });
       node.style.cursor = CURSORS[name];

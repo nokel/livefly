@@ -139,6 +139,60 @@
   const boostSelector = selector =>
     NO_BOOST.test(selector) ? selector : ':is(' + selector + '):not(#' + LF.BOOST_ID + '):not(#' + LF.BOOST_ID + ')';
 
+  const subjectCompound = selector => {
+    let depth = 0;
+    let quote = '';
+    let start = 0;
+    for (let i = 0; i < selector.length; i++) {
+      const c = selector[i];
+      if (quote) {
+        if (c === '\\') i++;
+        else if (c === quote) quote = '';
+        continue;
+      }
+      if (c === '\\') i++;
+      else if (c === '"' || c === "'") quote = c;
+      else if (c === '(' || c === '[') depth++;
+      else if (c === ')' || c === ']') depth = Math.max(0, depth - 1);
+      else if (depth === 0 && /[\s>+~]/.test(c)) start = i + 1;
+    }
+    return selector.slice(start);
+  };
+
+  const withoutGroups = compound => {
+    let out = '';
+    let depth = 0;
+    let quote = '';
+    for (let i = 0; i < compound.length; i++) {
+      const c = compound[i];
+      if (quote) {
+        if (c === '\\') i++;
+        else if (c === quote) quote = '';
+        else if (depth === 0) out += c === '[' || c === ']' ? ' ' : c;
+        continue;
+      }
+      if (c === '\\') i++;
+      else if (c === '"' || c === "'") quote = c;
+      else if (c === '(') depth++;
+      else if (c === ')') depth = Math.max(0, depth - 1);
+      else if (depth === 0) out += c;
+    }
+    return out;
+  };
+
+  const ROW_ATTR = /\[data-testid=(["']?)cellInnerDiv\1\]|\[data-index[\]=~|^$*]/;
+  const ROW_PERMALINK = /^li:has\(> ?\[data-href[\^$*]?="[^"]*\/status\/\d+[^"]*"\]\)$/;
+
+  LF.isRowSelector = selector => {
+    const compound = subjectCompound(LF.normalizeSelector(selector));
+    if (!compound || NO_BOOST.test(compound)) return false;
+    return ROW_ATTR.test(withoutGroups(compound)) || ROW_PERMALINK.test(compound);
+  };
+
+  const ROW_BODY = ['height:1px', 'min-height:1px', 'max-height:1px', 'overflow:hidden', 'padding:0', 'margin:0', 'border:0', 'visibility:hidden']
+    .map(part => part + ' !important')
+    .join(';');
+
   const compileRules = (rules, path, boost) => {
     const out = [];
     for (const rule of rules || []) {
@@ -146,10 +200,19 @@
       if (rule.page && rule.page !== path) continue;
       if (!LF.isSafeSelector(rule.sel)) continue;
       const selectors = LF.splitTopLevel(LF.normalizeSelector(rule.sel), ',').map(s => s.trim()).filter(Boolean);
-      const body = declarationsFor(rule.d, selectors.some(LF.isRootSelector));
+      const rootish = selectors.some(LF.isRootSelector);
+      const body = declarationsFor(rule.d, rootish);
       if (!body) continue;
+      const hidden = !rootish && /^none$/i.test(LF.cleanValue(rule.d.display));
+      const rest = hidden ? declarationsFor(Object.fromEntries(Object.entries(rule.d).filter(([prop]) => prop !== 'display')), false) : '';
       for (const selector of selectors) {
-        out.push((boost ? boostSelector(selector) : selector) + '{' + body + '}');
+        const target = boost ? boostSelector(selector) : selector;
+        if (hidden && !NO_BOOST.test(selector) && (rule.row === true || LF.isRowSelector(selector))) {
+          out.push(target + '{' + (rest ? rest + ';' : '') + ROW_BODY + '}');
+          out.push(target + ' > *,' + target + '::before,' + target + '::after{display:none !important}');
+        } else {
+          out.push(target + '{' + body + '}');
+        }
       }
     }
     return out.join('\n');
@@ -255,6 +318,7 @@
     if (idn) rule.idn = idn;
     if (RULE_ANCHORS.includes(raw.anchor)) rule.anchor = raw.anchor;
     if (raw.v === 2) rule.v = 2;
+    if (raw.row === true) rule.row = true;
     return rule;
   };
 

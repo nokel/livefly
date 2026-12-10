@@ -770,6 +770,33 @@
     return out;
   };
 
+  const ROW_MARK = 'div[data-testid="cellInnerDiv"],[data-index]';
+  const ROW_SIBLINGS = 3;
+  const ROW_LIMIT = 2000;
+
+  const rowOffset = element => {
+    const style = getComputedStyle(element);
+    const match = /^matrix\(([^)]+)\)$/.exec(style.transform);
+    if (match) {
+      const [a, b, c, d, x, y] = match[1].split(',').map(Number);
+      return a === 1 && b === 0 && c === 0 && d === 1 && x === 0 ? 't' + y : '';
+    }
+    if (style.transform !== 'none' || style.position !== 'absolute') return '';
+    const top = Number.parseFloat(style.top);
+    return Number.isFinite(top) ? 'p' + top : '';
+  };
+
+  dom.isListRow = element => {
+    const parent = element && element.parentElement;
+    if (!parent || element === document.body) return false;
+    if (dom.matchesSafe(element, ROW_MARK)) return true;
+    const rows = Array.from(parent.children).filter(node => node.localName === element.localName);
+    if (rows.length < ROW_SIBLINGS || rows.length > ROW_LIMIT) return false;
+    const offsets = rows.map(rowOffset);
+    if (!offsets.every(offset => offset && offset[0] === offsets[0][0])) return false;
+    return new Set(offsets).size >= Math.max(ROW_SIBLINGS, Math.ceil(rows.length / 2));
+  };
+
   dom.nearestDialog = element => {
     const dialog = element.closest(DIALOG_LIKE);
     if (dialog) return dialog;
