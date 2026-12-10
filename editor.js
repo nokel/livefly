@@ -379,16 +379,22 @@
     return rule;
   };
 
-  const newRule = element => ({
-    id: LF.uid('r'),
-    name: layerName(element),
-    sel: dom.selectorFor(element).sel,
-    on: true,
-    locked: false,
-    page: '',
-    d: {},
-    created: Date.now()
-  });
+  const newRule = element => {
+    const made = dom.selectorFor(element);
+    return {
+      id: LF.uid('r'),
+      name: layerName(element),
+      sel: made.sel,
+      on: true,
+      locked: false,
+      page: '',
+      d: {},
+      created: Date.now(),
+      idn: dom.identityOf(element),
+      anchor: made.anchor,
+      v: 2
+    };
+  };
 
   const ruleForElement = element => {
     if (element === S.selEl) {
@@ -864,15 +870,23 @@
       return;
     }
     ui.selInput.classList.remove('bad');
-    mutateRule(rule, item => { item.sel = value; });
+    mutateRule(rule, item => {
+      if (item.sel !== value) delete item.anchor;
+      item.sel = value;
+    });
     if (S.selEl && !dom.matchesSafe(S.selEl, value)) S.selEl = dom.qs(value);
   };
 
   const useSelector = kind => {
     if (!S.selEl) return;
-    const value = kind === 'similar' ? dom.similarSelectorFor(S.selEl) : dom.selectorFor(S.selEl).sel;
+    const made = kind === 'similar' ? null : dom.selectorFor(S.selEl);
+    const value = made ? made.sel : dom.similarSelectorFor(S.selEl);
     const rule = ensureRule();
-    mutateRule(rule, item => { item.sel = value; });
+    mutateRule(rule, item => {
+      item.sel = value;
+      if (made) item.anchor = made.anchor;
+      else delete item.anchor;
+    });
   };
 
   const refreshProps = () => {

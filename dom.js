@@ -83,7 +83,7 @@
   const STATE_PREFIX = /^(is|has|ng|state)-/i;
   const FRAMEWORK_PREFIX = /^(css|sc|jsx|svelte|astro|emotion|jss|styled)-[A-Za-z0-9]{4,}$/;
   const TEST_ATTRS = ['data-testid', 'data-test-id', 'data-test', 'data-qa', 'data-cy', 'data-automation-id', 'data-component', 'data-role', 'data-section', 'data-id'];
-  const SOFT_ATTRS = ['role', 'aria-label', 'name', 'type', 'alt', 'title', 'placeholder', 'itemprop', 'for'];
+  const SOFT_ATTRS = ['role', 'aria-label', 'name', 'type', 'alt', 'title', 'placeholder', 'itemprop', 'for', 'data-icon'];
 
   const randomSegment = segment =>
     segment.length >= 5 &&
@@ -111,10 +111,27 @@
   };
 
   const isStableClass = token =>
-    token.length >= 2 && !looksGenerated(token) && !STATE_WORDS.test(token) && !STATE_PREFIX.test(token);
+    token.length >= 2 && !looksGenerated(token) && !/\d{3,}/.test(token) && !STATE_WORDS.test(token) && !STATE_PREFIX.test(token);
 
-  const isStableId = id =>
-    id.length <= 60 && !looksGenerated(id) && !/[:\s]/.test(id) && !/^\d+$/.test(id);
+  const REACT_MARK_ID = /:[A-Za-z0-9]*[rR][0-9A-Za-z]+:|«[A-Za-z0-9]*[rR][0-9A-Za-z]+»/;
+  const REACT_UNDERSCORE_ID = /(?:^|-)_[A-Za-z0-9]*[rR]_[0-9a-v]+(?:H[0-9a-v]+)?_(?:$|-)/;
+  const CLOSURE_ID = /^[A-Za-z0-9]*:[0-9a-z]+$/;
+  const RNW_ID = /^id__[a-z0-9]{6,}$/;
+  const LIBRARY_COUNTER_ID = /^(?:radix|mui|ember|ui-id|react-aria\d*|downshift|headlessui-[a-z-]+|base-ui|v|chakra-[a-z-]+|mantine-[a-z0-9-]+|rc-[a-z-]+|floating-ui|tippy|popper|reach-[a-z-]+|ext-gen|ext-comp|gwt-uid|yui_[0-9_]*)[-_]?\d+(?:[-_]\d+)*$/i;
+  const ANGULAR_COUNTER_ID = /^(?:mat|cdk)-[a-z-]+?-(?:a\d+-)?\d+$/;
+  const DOWNSHIFT_ID = /^downshift-\d+-/;
+
+  dom.idKind = id => {
+    if (typeof id !== 'string' || !id || id.length > 60) return 'random';
+    if (REACT_MARK_ID.test(id) || REACT_UNDERSCORE_ID.test(id)) return 'generated';
+    if (CLOSURE_ID.test(id) || RNW_ID.test(id)) return 'generated';
+    if (LIBRARY_COUNTER_ID.test(id) || ANGULAR_COUNTER_ID.test(id) || DOWNSHIFT_ID.test(id)) return 'generated';
+    if (/[:\s]/.test(id)) return 'random';
+    if (/^\d+$/.test(id)) return 'counter';
+    if (looksGenerated(id)) return 'random';
+    if (/\d$/.test(id)) return 'counter';
+    return 'stable';
+  };
 
   const modulePrefix = token => {
     const match = /^(.{3,}?__)[A-Za-z0-9_-]{4,12}$/.exec(token);
@@ -128,41 +145,77 @@
 
   const quoteAttr = value => '"' + String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]+/g, ' ') + '"';
 
-  const compoundCandidates = element => {
+  const NAVLIKE = 'nav,[role="navigation"],[role="menu"],[role="menubar"]';
+  const NAVLIKE_SCOPE = ':is(' + NAVLIKE + ') ';
+  const LANDMARKS = [
+    ['navlike', NAVLIKE],
+    ['aside', 'aside,[role="complementary"]'],
+    ['main', 'main,[role="main"]'],
+    ['header', 'header,[role="banner"]'],
+    ['footer', 'footer,[role="contentinfo"]']
+  ];
+  const LANDMARK_ANY = LANDMARKS.map(entry => entry[1]).join(',');
+  const TIER_TESTID = 0;
+  const TIER_HREF = 1;
+  const TIER_LABEL = 2;
+  const TIER_ID = 3;
+  const TIER_SHAPE = 4;
+  const TIER_WEAK = 5;
+
+  const hrefPath = element => (element.getAttribute('href') || '').trim().replace(/[?#].*$/, '');
+
+  const candidatesFor = element => {
     const tag = CSS.escape(element.localName);
     const out = [];
-    const push = selector => {
-      if (selector && !out.includes(selector)) out.push(selector);
+    const push = (tier, kind, sel) => {
+      if (sel && !out.some(item => item.sel === sel)) out.push({ sel, kind, tier });
     };
-    if (element.id && isStableId(element.id)) push('#' + CSS.escape(element.id));
-    for (const attr of TEST_ATTRS) {
-      const value = element.getAttribute(attr);
-      if (value && value.length <= 80) push(tag + '[' + attr + '=' + quoteAttr(value) + ']');
+    const attr = (tier, kind, name, limit, plain) => {
+      const value = element.getAttribute(name);
+      if (!value || value.length > limit || /\d/.test(value) === plain) return;
+      push(tier, kind, tag + '[' + name + '=' + quoteAttr(value) + ']');
+    };
+    for (const name of TEST_ATTRS) attr(TIER_TESTID, 'testid', name, 80, true);
+    if (element.localName === 'a') {
+      const href = hrefPath(element);
+      if (href && href.length <= 120) {
+        const scoped = element.parentElement && element.parentElement.closest(NAVLIKE);
+        const whole = (element.getAttribute('href') || '').trim() === href;
+        const match = whole
+          ? 'a[href=' + quoteAttr(href) + ']'
+          : 'a:is([href=' + quoteAttr(href) + '],[href^=' + quoteAttr(href + '?') + '],[href^=' + quoteAttr(href + '#') + '])';
+        push(TIER_HREF, 'href', (scoped ? NAVLIKE_SCOPE : '') + match);
+      }
     }
+    attr(TIER_LABEL, 'data-label', 'data-label', 80, true);
+    attr(TIER_LABEL, 'aria-label', 'aria-label', 80, true);
+    const id = element.getAttribute('id') || '';
+    const idKind = id ? dom.idKind(id) : '';
+    if (idKind === 'stable') push(TIER_ID, 'id', '#' + CSS.escape(id));
     const tokens = classTokens(element);
     const stable = tokens.filter(isStableClass).slice(0, 3);
     stable.forEach((_, index) => {
-      push(tag + stable.slice(0, index + 1).map(token => '.' + CSS.escape(token)).join(''));
+      push(TIER_SHAPE, 'class', tag + stable.slice(0, index + 1).map(token => '.' + CSS.escape(token)).join(''));
     });
-    if (stable.length) push('.' + CSS.escape(stable[0]));
+    if (stable.length) push(TIER_SHAPE, 'class', '.' + CSS.escape(stable[0]));
     const prefix = tokens.map(modulePrefix).find(Boolean);
-    if (prefix) push(tag + '[class*=' + quoteAttr(prefix) + ']');
-    if (element.localName === 'a') {
-      const href = (element.getAttribute('href') || '').trim().replace(/[?#].*$/, '');
-      if (href && href.length <= 120) push('a[href=' + quoteAttr(href) + ']');
-    }
+    if (prefix) push(TIER_SHAPE, 'class', tag + '[class*=' + quoteAttr(prefix) + ']');
     if (['img', 'iframe', 'source', 'video', 'audio', 'embed'].includes(element.localName)) {
       const src = (element.getAttribute('src') || '').trim();
       if (src && !src.startsWith('data:') && !src.startsWith('blob:')) {
         const clean = src.replace(/[?#].*$/, '');
-        if (clean.length <= 120) push(tag + '[src=' + quoteAttr(clean) + ']');
+        if (clean.length <= 120) push(TIER_SHAPE, 'class', tag + '[src=' + quoteAttr(clean) + ']');
       }
     }
-    for (const attr of SOFT_ATTRS) {
-      const value = element.getAttribute(attr);
-      if (value && value.length <= 60) push(tag + '[' + attr + '=' + quoteAttr(value) + ']');
+    for (const name of SOFT_ATTRS) {
+      const value = element.getAttribute(name);
+      if (!value || value.length > 60) continue;
+      if (name === 'aria-label' && /\d/.test(value)) continue;
+      push(TIER_SHAPE, 'class', tag + '[' + name + '=' + quoteAttr(value) + ']');
     }
-    push(tag);
+    for (const name of TEST_ATTRS) attr(TIER_SHAPE, 'testid', name, 80, false);
+    push(TIER_SHAPE, 'class', tag);
+    if (idKind === 'counter') push(TIER_WEAK, 'id-weak', '#' + CSS.escape(id));
     return out;
   };
 
@@ -175,16 +228,23 @@
     }
   };
 
+  const strongAnchor = element =>
+    candidatesFor(element).find(item => item.tier <= TIER_ID && isUnique(item.sel, element)) || null;
+
   const nthPath = element => {
     const parts = [];
     let current = element;
+    let anchored = false;
     while (current && current.nodeType === 1 && current !== document.documentElement) {
       if (current === document.body) {
         parts.unshift('body');
+        anchored = true;
         break;
       }
-      if (current.id && isStableId(current.id) && isUnique('#' + CSS.escape(current.id), current)) {
-        parts.unshift('#' + CSS.escape(current.id));
+      const anchor = current === element ? null : strongAnchor(current);
+      if (anchor) {
+        parts.unshift(anchor.sel);
+        anchored = true;
         break;
       }
       const tag = CSS.escape(current.localName);
@@ -197,46 +257,107 @@
       parts.unshift(part);
       current = parent;
     }
-    if (parts[0] !== 'body' && parts[0] && parts[0][0] !== '#') parts.unshift('html', 'body');
+    if (!anchored) parts.unshift('html', 'body');
     return parts.join(' > ');
   };
 
+  const made = (sel, anchor) => ({ sel, unique: true, anchor, weak: anchor === 'id-weak' || anchor === 'position' });
+
   dom.selectorFor = element => {
-    if (element === document.documentElement) return { sel: 'html', unique: true };
-    if (element === document.body) return { sel: 'body', unique: true };
-    const own = compoundCandidates(element);
+    if (element === document.documentElement) return made('html', 'class');
+    if (element === document.body) return made('body', 'class');
+    const all = candidatesFor(element);
+    const own = all.filter(item => item.tier <= TIER_SHAPE);
     for (const candidate of own) {
-      if (isUnique(candidate, element)) return { sel: candidate, unique: true };
+      if (candidate.tier <= TIER_HREF && isUnique(candidate.sel, element)) return made(candidate.sel, candidate.kind);
     }
+    const parent = element.parentElement;
+    const link = parent ? parent.closest('a[href]') : null;
+    if (link) {
+      let steps = 1;
+      for (let node = parent; node && node !== link; node = node.parentElement) steps++;
+      const anchor = steps <= 6 ? strongAnchor(link) : null;
+      if (anchor) {
+        const combinator = link === parent ? ' > ' : ' ';
+        for (const candidate of own) {
+          const selector = anchor.sel + combinator + candidate.sel;
+          if (isUnique(selector, element)) return made(selector, anchor.kind);
+        }
+      }
+    }
+    for (const candidate of own) {
+      if (candidate.tier > TIER_HREF && isUnique(candidate.sel, element)) return made(candidate.sel, candidate.kind);
+    }
+    const bare = CSS.escape(element.localName);
     let budget = 400;
-    let ancestor = element.parentElement;
+    let ancestor = parent;
     let depth = 0;
     while (ancestor && ancestor !== document.documentElement && ancestor !== document.body && depth < 6 && budget > 0) {
-      const anchors = compoundCandidates(ancestor).filter((c, i, all) => depth === 0 || i < all.length - 1);
+      const anchors = candidatesFor(ancestor).filter(item => item.tier <= TIER_SHAPE && (depth === 0 || item.sel !== CSS.escape(ancestor.localName)));
       const combinator = depth === 0 ? ' > ' : ' ';
       for (const anchor of anchors) {
         for (const candidate of own) {
           if (budget-- <= 0) break;
-          const selector = anchor + combinator + candidate;
-          if (isUnique(selector, element)) return { sel: selector, unique: true };
+          const selector = anchor.sel + combinator + candidate.sel;
+          if (isUnique(selector, element)) return made(selector, anchor.tier <= TIER_ID ? anchor.kind : candidate.sel === bare ? 'class' : candidate.kind);
         }
       }
       ancestor = ancestor.parentElement;
       depth++;
     }
+    const weak = all.find(item => item.tier === TIER_WEAK);
+    if (weak && isUnique(weak.sel, element)) return made(weak.sel, weak.kind);
     const path = nthPath(element);
-    return { sel: path, unique: isUnique(path, element) };
+    return { sel: path, unique: isUnique(path, element), anchor: 'position', weak: true };
   };
 
   dom.similarSelectorFor = element => {
     let best = null;
-    for (const candidate of compoundCandidates(element)) {
-      if (candidate[0] === '#') continue;
-      const count = dom.countMatches(candidate);
+    for (const candidate of candidatesFor(element)) {
+      if (candidate.kind === 'id' || candidate.kind === 'id-weak') continue;
+      const count = dom.countMatches(candidate.sel);
       if (count < 2) continue;
-      if (!best || count < best.count) best = { sel: candidate, count };
+      if (!best || count < best.count) best = { sel: candidate.sel, count };
     }
     return best ? best.sel : dom.selectorFor(element).sel;
+  };
+
+  const TEXT_SKIP = new Set(['script', 'style', 'noscript', 'template']);
+
+  const shownText = element => {
+    const walker = document.createTreeWalker(element, 4);
+    let text = '';
+    while (text.length < 600 && walker.nextNode()) {
+      const holder = walker.currentNode.parentElement;
+      if (holder && TEXT_SKIP.has(holder.localName)) continue;
+      text += walker.currentNode.data;
+    }
+    return text;
+  };
+
+  const maskText = value => String(value || '').replace(/\s+/g, ' ').trim().replace(/\d+/g, '#').slice(0, 80);
+
+  dom.identityOf = element => {
+    const attr = name => (element.getAttribute(name) || '').trim();
+    const link = element.closest('a[href]');
+    const inner = element.querySelector('[data-label]');
+    const text = maskText(shownText(element));
+    const landmark = element.closest(LANDMARK_ANY);
+    const found = landmark ? LANDMARKS.find(entry => landmark.matches(entry[1])) : null;
+    let testid = '';
+    for (const name of TEST_ATTRS) {
+      testid = attr(name);
+      if (testid) break;
+    }
+    return {
+      tag: element.localName.slice(0, 40),
+      role: attr('role').slice(0, 40),
+      href: link ? hrefPath(link).slice(0, 200) : '',
+      name: maskText(attr('aria-label') || attr('data-label') || (inner ? inner.getAttribute('data-label') : '')) || text,
+      text,
+      testid: testid.slice(0, 80),
+      landmark: found ? found[0] : ''
+    };
   };
 
   const LAYER_SKIP = new Set(['script', 'style', 'link', 'meta', 'noscript', 'template', 'base', 'head', 'title', 'br', 'wbr', 'livefly-root']);

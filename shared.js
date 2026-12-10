@@ -216,6 +216,21 @@
     return sheets;
   };
 
+  const RULE_ANCHORS = ['testid', 'href', 'data-label', 'aria-label', 'id', 'class', 'id-weak', 'position'];
+  const RULE_LANDMARKS = ['navlike', 'aside', 'main', 'header', 'footer'];
+  const IDENTITY_LIMITS = { tag: 40, role: 40, href: 200, name: 80, text: 80, testid: 80 };
+
+  const normalizeIdentity = raw => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const idn = {};
+    for (const [key, limit] of Object.entries(IDENTITY_LIMITS)) {
+      idn[key] = typeof raw[key] === 'string' ? raw[key].replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, limit) : '';
+    }
+    if (!idn.tag) return null;
+    idn.landmark = RULE_LANDMARKS.includes(raw.landmark) ? raw.landmark : '';
+    return idn;
+  };
+
   const normalizeRule = raw => {
     if (!raw || typeof raw !== 'object') return null;
     if (!LF.isSafeSelector(raw.sel)) return null;
@@ -226,7 +241,7 @@
         if (LF.isSafeProp(prop) && LF.isSafeValue(clean)) declarations[prop] = clean;
       }
     }
-    return {
+    const rule = {
       id: typeof raw.id === 'string' && raw.id ? raw.id : LF.uid('r'),
       name: typeof raw.name === 'string' ? raw.name.slice(0, 120) : '',
       sel: LF.normalizeSelector(raw.sel),
@@ -236,6 +251,11 @@
       d: declarations,
       created: Number(raw.created) || 0
     };
+    const idn = normalizeIdentity(raw.idn);
+    if (idn) rule.idn = idn;
+    if (RULE_ANCHORS.includes(raw.anchor)) rule.anchor = raw.anchor;
+    if (raw.v === 2) rule.v = 2;
+    return rule;
   };
 
   const normalizePopup = raw => {
