@@ -69,7 +69,9 @@
     .sel.locked { outline-color: #ff5d6c; }
     .handle { position: absolute; left: 0; top: 0; display: none; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; background: #fff; border: 1px solid #1b6fd1; border-radius: 3px; box-shadow: 0 0 0 1px rgba(255,255,255,.55); pointer-events: auto; }
     .tag { position: absolute; left: 0; bottom: 100%; margin-bottom: 3px; padding: 2px 6px; border-radius: 4px; background: #1b6fd1; color: #fff; font: 11px/1.3 system-ui, "Segoe UI", sans-serif; white-space: nowrap; max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
+    .tag.up { margin-bottom: 26px; }
     .tag.in { bottom: auto; top: 4px; left: 4px; margin: 0; }
+    .tag.in.up { top: 27px; }
     .flag { position: absolute; left: 12px; display: none; padding: 3px 9px; border-radius: 5px; background: #1b6fd1; color: #fff; font: 11px/1.3 system-ui, "Segoe UI", sans-serif; white-space: nowrap; max-width: 420px; overflow: hidden; text-overflow: ellipsis; pointer-events: none; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
     .ui { position: fixed; pointer-events: auto; font: 12px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; color: #e6e8ee; background: #2a2c33; border: 1px solid #43464f; box-shadow: 0 10px 34px rgba(0,0,0,.5); }
     .toolbar { top: 10px; left: 50%; transform: translateX(-50%); width: max-content; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 10px; }
@@ -1422,6 +1424,9 @@
     return { text: name + '   (outside this view)', edge: 'top' };
   };
 
+  const TAG_ROOM = 26;
+  const TAG_GAP = 14;
+
   const drawOverlay = () => {
     const rect = selectionRect();
     if (rect && place(ui.selBox, rect)) {
@@ -1441,10 +1446,19 @@
       } else {
         hideHandles();
       }
-      ui.nameTag.textContent = (S.selEl ? layerName(S.selEl) : '') + '   ' + Math.round(rect.width) + ' × ' + Math.round(rect.height);
-      ui.nameTag.classList.toggle('in', rect.top < 26);
-      ui.steps.classList.toggle('in', rect.top < 26);
-      ui.steps.style.display = S.selEl && !S.drag && !S.passthrough ? 'flex' : 'none';
+      const text = (S.selEl ? layerName(S.selEl) : '') + '   ' + Math.round(rect.width) + ' × ' + Math.round(rect.height);
+      const steps = Boolean(S.selEl && !S.drag && !S.passthrough);
+      ui.steps.style.display = steps ? 'flex' : 'none';
+      const tagKey = text + '|' + ui.selBox.style.width + '|' + steps;
+      if (tagKey !== ui.tagKey) {
+        ui.tagKey = tagKey;
+        ui.nameTag.textContent = text;
+        ui.tagStacked = steps && ui.nameTag.offsetWidth + ui.steps.offsetWidth + TAG_GAP > Number.parseFloat(ui.selBox.style.width);
+      }
+      const inside = rect.top < (ui.tagStacked ? TAG_ROOM * 2 : TAG_ROOM);
+      ui.nameTag.classList.toggle('up', ui.tagStacked);
+      ui.nameTag.classList.toggle('in', inside);
+      ui.steps.classList.toggle('in', inside);
     } else {
       ui.selBox.style.display = 'none';
       hideHandles();
@@ -1553,6 +1567,7 @@
     }
     if (!found) found = closestWithin(raw, PICK_CLICKABLE, CLICKABLE_DEPTH);
     let top = found ? found.element : raw;
+    if (!pickable(top)) return null;
     const box = top.getBoundingClientRect();
     if (box.width > 0 && box.height > 0) {
       for (let parent = top.parentElement; parent && pickable(parent) && sameBox(box, parent.getBoundingClientRect()); parent = parent.parentElement) {
@@ -2284,8 +2299,8 @@
           return true;
         }
         const raw = rawAt(point);
-        if (!raw) return true;
-        const hit = pickRoot(raw);
+        const hit = raw ? pickRoot(raw) : null;
+        if (!hit) return true;
         const rect = selectionRect();
         const inside = Boolean(S.selEl && S.selEl.isConnected && S.selEl.contains(hit) && rect && inRect(point, rect));
         if (!inside) {
@@ -2527,6 +2542,7 @@
     ui.hoverBox = h('div', { class: 'box hover' }, ui.hoverTag);
     ui.hoverFlag = h('div', { class: 'flag' });
     ui.nameTag = h('div', { class: 'tag' });
+    ui.tagKey = '';
     ui.handles = HANDLES.map(name => {
       const node = h('div', { class: 'handle', 'data-handle': name });
       node.style.cursor = CURSORS[name];

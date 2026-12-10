@@ -249,6 +249,31 @@
   const CHAIN_DEPTH = 4;
   const ITEM_DEPTH = 12;
   const PERMALINK = /\d{5,}/;
+  const ID_PARAM = /^[^=]+=\d{5,}$/;
+  const MARKER_ATTRS = TEST_ATTRS.concat(['data-label', 'aria-label']);
+  const MARKER_LIMIT = 200;
+
+  const attrAny = (name, tests) => ':is(' + tests.map(([op, text]) => '[' + name + op + quoteAttr(text) + ']').join(',') + ')';
+
+  const linkSel = (name, value) => {
+    const tag = name === 'href' ? 'a' : '';
+    const cut = value.search(/[?#]/);
+    if (cut >= 0) {
+      const path = value.slice(0, cut);
+      if (PERMALINK.test(path)) return tag + attrAny(name, [['=', path], ['^=', path + '?'], ['^=', path + '#']]);
+      const params = value[cut] === '?' ? value.slice(cut + 1).replace(/#.*$/, '').split('&') : [];
+      const at = params.findIndex(param => ID_PARAM.test(param));
+      if (at === 0) {
+        const base = path + '?' + params[0];
+        return tag + attrAny(name, [['=', base], ['^=', base + '&'], ['^=', base + '#']]);
+      }
+      if (at > 0) {
+        const part = '&' + params[at];
+        return tag + '[' + name + '^=' + quoteAttr(path + '?') + ']' + attrAny(name, [['$=', part], ['*=', part + '&'], ['*=', part + '#']]);
+      }
+    }
+    return tag + '[' + name + '=' + quoteAttr(value) + ']';
+  };
 
   const linksIn = container => {
     const nodes = container.querySelectorAll('a[href],[data-href]');
@@ -264,8 +289,7 @@
         chain.unshift(CSS.escape(current.localName));
         current = current.parentElement;
       }
-      const sel = (name === 'href' ? 'a' : '') + '[' + name + '=' + quoteAttr(value) + ']';
-      entries.push({ node, value, sel, chain, depth: chain.length + 1, order, permalink: PERMALINK.test(value) });
+      entries.push({ node, value, sel: linkSel(name, value), chain, depth: chain.length + 1, order, permalink: PERMALINK.test(value) });
     });
     return entries;
   };
@@ -279,7 +303,8 @@
     const permalinks = values.filter(value => PERMALINK.test(value));
     const roots = permalinks.filter(value => !permalinks.some(base => extendsValue(value, base)));
     let wanted = [];
-    if (roots.length >= 1 && roots.length <= 2) wanted = roots;
+    const numbers = new Set(permalinks.map(value => PERMALINK.exec(value)[0]));
+    if (numbers.size >= 1 && numbers.size <= 2) wanted = roots;
     else if (!permalinks.length && values.length === 1 && !permalinkOnly) wanted = values;
     return entries
       .filter(entry => wanted.includes(entry.value))
@@ -308,6 +333,41 @@
     } catch {
       return false;
     }
+  };
+
+  const markersOf = node => {
+    const out = [];
+    for (const name of MARKER_ATTRS) {
+      const value = node.getAttribute(name);
+      if (value && value.length <= 80 && !/\d/.test(value)) out.push('[' + name + '=' + quoteAttr(value) + ']');
+    }
+    return out;
+  };
+
+  const oneLinkEach = marker => {
+    const holders = dom.qsa(marker);
+    return holders.length > 0 && holders.length <= MARKER_LIMIT && holders.every(holder => {
+      const values = new Set();
+      for (const node of holder.querySelectorAll('a[href],[data-href]')) values.add(node.getAttribute('href') || node.getAttribute('data-href'));
+      return values.size <= 1;
+    });
+  };
+
+  const markedForms = (element, link, compounds) => {
+    const tag = CSS.escape(element.localName);
+    const out = [];
+    for (let holder = link.node.parentElement; holder && element.contains(holder); holder = holder.parentElement) {
+      for (const marker of markersOf(holder)) {
+        if (!oneLinkEach(marker)) continue;
+        if (holder === element) out.push(tag + marker + ':has(' + (link.depth === 1 ? '> ' : '') + link.sel + ')');
+        else for (const compound of compounds) out.push(compound + ':has(' + marker + ' ' + link.sel + ')');
+      }
+    }
+    if (link.depth <= CHAIN_DEPTH && element.parentElement && element.parentElement.closest(NAVLIKE)) {
+      const path = '> ' + link.chain.map(part => part + ' > ').join('') + link.sel;
+      for (const compound of compounds) out.push(NAVLIKE_SCOPE + compound + ':has(' + path + ')');
+    }
+    return out;
   };
 
   const MODULE = 'section,aside,nav,header,footer,form,[role="region"],[role="complementary"],[role="navigation"],[role="search"],[role="dialog"]';
@@ -374,25 +434,22 @@
     const links = anchorLinks(element, options.permalinkOnly);
     if (!links.length) return '';
     const compounds = containerCompounds(element, options.plain);
-    const forms = [];
+    const selectors = [];
     for (const link of links) {
+      let form = '';
       if (options.chain) {
-        if (link.depth > 1 && link.depth <= CHAIN_DEPTH) forms.push('> ' + link.chain.map(part => part + ' > ').join('') + link.sel);
-        continue;
-      }
-      if (link.depth === 1) forms.push('> ' + link.sel);
-      else if (onlyInside(link.sel, element)) {
+        if (link.depth > 1 && link.depth <= CHAIN_DEPTH) form = '> ' + link.chain.map(part => part + ' > ').join('') + link.sel;
+      } else if (!link.permalink) {
+        selectors.push(...markedForms(element, link, compounds));
+      } else if (link.depth === 1) {
+        form = '> ' + link.sel;
+      } else if (onlyInside(link.sel, element)) {
         const time = Array.from(link.node.children).some(child => child.localName === 'time');
-        forms.push(link.sel + (time ? ' > time' : ''));
+        form = link.sel + (time ? ' > time' : '');
       }
+      if (form) for (const compound of compounds) selectors.push(compound + ':has(' + form + ')');
     }
-    for (const form of forms) {
-      for (const compound of compounds) {
-        const selector = compound + ':has(' + form + ')';
-        if (LF.isSafeSelector(selector) && isUnique(selector, element)) return selector;
-      }
-    }
-    return '';
+    return selectors.find(selector => LF.isSafeSelector(selector) && isUnique(selector, element)) || '';
   };
 
   const itemAnchored = (element, own, chain) => {
