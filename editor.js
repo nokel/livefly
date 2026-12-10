@@ -60,7 +60,12 @@
     .hover { outline: 1px solid #4f9dff; background: rgba(79,157,255,.14); }
     .hot { outline: 2px solid #ffb02e; background: rgba(255,176,46,.16); }
     .ghost { outline: 1px dashed rgba(255,176,46,.85); }
-    .sel { outline: 2px solid #4f9dff; }
+    .sel { outline: 2px solid #4f9dff; background: rgba(120,128,140,.22); }
+    .steps { position: absolute; right: 0; bottom: 100%; margin-bottom: 3px; display: flex; gap: 2px; pointer-events: auto; font: 11px/1.3 system-ui, "Segoe UI", sans-serif; }
+    .steps.in { bottom: auto; top: 4px; right: 4px; margin: 0; }
+    .steps .btn { height: 20px; padding: 0 6px; gap: 3px; border-radius: 4px; background: #1b6fd1; color: #fff; }
+    .steps .btn:hover { background: #2f86ee; }
+    .steps .btn svg { width: 12px; height: 12px; }
     .sel.locked { outline-color: #ff5d6c; }
     .handle { position: absolute; left: 0; top: 0; display: none; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; background: #fff; border: 1px solid #1b6fd1; border-radius: 3px; box-shadow: 0 0 0 1px rgba(255,255,255,.55); pointer-events: auto; }
     .tag { position: absolute; left: 0; bottom: 100%; margin-bottom: 3px; padding: 2px 6px; border-radius: 4px; background: #1b6fd1; color: #fff; font: 11px/1.3 system-ui, "Segoe UI", sans-serif; white-space: nowrap; max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
@@ -1438,6 +1443,8 @@
       }
       ui.nameTag.textContent = (S.selEl ? layerName(S.selEl) : '') + '   ' + Math.round(rect.width) + ' × ' + Math.round(rect.height);
       ui.nameTag.classList.toggle('in', rect.top < 26);
+      ui.steps.classList.toggle('in', rect.top < 26);
+      ui.steps.style.display = S.selEl && !S.drag && !S.passthrough ? 'flex' : 'none';
     } else {
       ui.selBox.style.display = 'none';
       hideHandles();
@@ -1495,12 +1502,75 @@
     for (let i = index; i < ui.pool.length; i++) ui.pool[i].style.display = 'none';
   };
 
-  const pickAt = point => {
+  const rawAt = point => {
     for (const element of document.elementsFromPoint(point.x, point.y)) {
       if (element === ui.host || element.localName === 'livefly-root') continue;
       return dom.topSvg(element);
     }
     return null;
+  };
+
+  const PANEL_ROW = 'li,[role="listitem"],[data-index],[data-testid="cellInnerDiv"]';
+  const PANEL_ROOT =
+    'section,aside,article,[role="article"],[role="region"],[role="complementary"],[role="dialog"],' + PANEL_ROW +
+    ',:is(nav,[role="navigation"],[role="menu"],[role="menubar"]) > :is(a,button)';
+  const PICK_CLICKABLE = 'a[href],button,[role="link"],[role="button"],[role="menuitem"],[role="tab"],[role="option"]';
+  const PANEL_DEPTH = 12;
+  const CLICKABLE_DEPTH = 6;
+  const PANEL_MAX_AREA = 0.5;
+  const ROW_FILL = 0.6;
+  const SAME_BOX = 2;
+
+  const pickable = element => {
+    if (!element || element === document.documentElement || element === document.body) return false;
+    const rect = element.getBoundingClientRect();
+    return rect.width * rect.height <= root.innerWidth * root.innerHeight * PANEL_MAX_AREA;
+  };
+
+  const closestWithin = (element, selector, levels) => {
+    let current = element;
+    for (let depth = 0; current && current.nodeType === 1 && depth <= levels; depth++) {
+      if (current === document.documentElement || current === document.body) return null;
+      if (current.matches(selector)) return pickable(current) ? { element: current, depth } : null;
+      current = current.parentElement;
+    }
+    return null;
+  };
+
+  const sameBox = (a, b) =>
+    Math.abs(a.left - b.left) <= SAME_BOX && Math.abs(a.top - b.top) <= SAME_BOX &&
+    Math.abs(a.right - b.right) <= SAME_BOX && Math.abs(a.bottom - b.bottom) <= SAME_BOX;
+
+  const pickRoot = raw => {
+    let found = closestWithin(raw, PANEL_ROOT, PANEL_DEPTH);
+    if (found && !found.element.matches(PANEL_ROW) && found.element.parentElement) {
+      const row = closestWithin(found.element.parentElement, PANEL_ROW, PANEL_DEPTH - found.depth - 1);
+      if (row) {
+        const inner = found.element.getBoundingClientRect();
+        const outer = row.element.getBoundingClientRect();
+        if (inner.width * inner.height >= outer.width * outer.height * ROW_FILL) found = row;
+      }
+    }
+    if (!found) found = closestWithin(raw, PICK_CLICKABLE, CLICKABLE_DEPTH);
+    let top = found ? found.element : raw;
+    const box = top.getBoundingClientRect();
+    if (box.width > 0 && box.height > 0) {
+      for (let parent = top.parentElement; parent && pickable(parent) && sameBox(box, parent.getBoundingClientRect()); parent = parent.parentElement) {
+        top = parent;
+      }
+    }
+    return top;
+  };
+
+  const trailTo = (top, raw) => {
+    const trail = [];
+    for (let node = raw; node && node !== top; node = node.parentElement) trail.push(node);
+    return top.contains(raw) ? trail : [];
+  };
+
+  const pickAt = point => {
+    const raw = rawAt(point);
+    return raw ? pickRoot(raw) : null;
   };
 
   const frame = () => {
@@ -1524,7 +1594,7 @@
 
   const overUi = point => {
     const node = ui.shadow.elementFromPoint(point.x, point.y);
-    return Boolean(node && node.closest('.ui'));
+    return Boolean(node && node.closest('.ui, .steps'));
   };
 
   const edgeAt = point => {
@@ -2213,12 +2283,16 @@
           startResize(handle, point, event);
           return true;
         }
-        const hit = pickAt(point);
-        if (!hit) return true;
+        const raw = rawAt(point);
+        if (!raw) return true;
+        const hit = pickRoot(raw);
         const rect = selectionRect();
         const inside = Boolean(S.selEl && S.selEl.isConnected && S.selEl.contains(hit) && rect && inRect(point, rect));
-        if (!inside) select(hit);
-        S.pending = { start: point, el: S.selEl, hit, inside, pointerId: event.pointerId, alt: event.altKey };
+        if (!inside) {
+          select(hit);
+          S.childTrail = trailTo(hit, raw);
+        }
+        S.pending = { start: point, el: S.selEl, hit, raw, inside, pointerId: event.pointerId, alt: event.altKey };
         try {
           ui.host.setPointerCapture(event.pointerId);
         } catch {
@@ -2233,7 +2307,10 @@
           const pending = S.pending;
           S.pending = null;
           releaseCapture(pending.pointerId);
-          if (pending.inside && pending.hit !== S.selEl && S.selEl && S.selEl.contains(pending.hit)) select(pending.hit);
+          if (pending.inside && pending.hit !== S.selEl && S.selEl && S.selEl.contains(pending.hit)) {
+            select(pending.hit);
+            S.childTrail = trailTo(pending.hit, pending.raw);
+          }
         }
         return true;
       }
@@ -2455,7 +2532,10 @@
       node.style.cursor = CURSORS[name];
       return node;
     });
-    ui.selBox = h('div', { class: 'box sel' }, ui.nameTag);
+    ui.stepUp = button({ class: 'btn', title: 'Select parent  [', onclick: selectParent }, icon('up'), 'Up');
+    ui.stepDown = button({ class: 'btn', title: 'Select child  ]', onclick: selectChild }, icon('down'), 'Down');
+    ui.steps = h('div', { class: 'steps' }, ui.stepUp, ui.stepDown);
+    ui.selBox = h('div', { class: 'box sel' }, ui.nameTag, ui.steps);
     ui.layer.append(ui.hoverBox, ui.selBox, ...ui.handles, ui.hoverFlag);
 
     ui.undoBtn = button({ class: 'btn icon', title: 'Undo  (Ctrl+Z)', onclick: undo }, icon('undo'));

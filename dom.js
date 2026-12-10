@@ -110,8 +110,10 @@
     return token.split(/[-_]/).some(segment => randomSegment(segment) || mixedCaseNoise(segment));
   };
 
+  const ARBITRARY_VALUE = /\[.*\]/;
+
   const isStableClass = token =>
-    token.length >= 2 && !looksGenerated(token) && !/\d{3,}/.test(token) && !STATE_WORDS.test(token) && !STATE_PREFIX.test(token);
+    token.length >= 2 && !ARBITRARY_VALUE.test(token) && !looksGenerated(token) && !/\d{3,}/.test(token) && !STATE_WORDS.test(token) && !STATE_PREFIX.test(token);
 
   const REACT_MARK_ID = /:[A-Za-z0-9]*[rR][0-9A-Za-z]+:|«[A-Za-z0-9]*[rR][0-9A-Za-z]+»/;
   const REACT_UNDERSCORE_ID = /(?:^|-)_[A-Za-z0-9]*[rR]_[0-9a-v]+(?:H[0-9a-v]+)?_(?:$|-)/;
@@ -164,6 +166,11 @@
 
   const hrefPath = element => (element.getAttribute('href') || '').trim().replace(/[?#].*$/, '');
 
+  const hrefMatch = (element, href) =>
+    (element.getAttribute('href') || '').trim() === href
+      ? 'a[href=' + quoteAttr(href) + ']'
+      : 'a:is([href=' + quoteAttr(href) + '],[href^=' + quoteAttr(href + '?') + '],[href^=' + quoteAttr(href + '#') + '])';
+
   const candidatesFor = element => {
     const tag = CSS.escape(element.localName);
     const out = [];
@@ -180,15 +187,25 @@
       const href = hrefPath(element);
       if (href && href.length <= 120) {
         const scoped = element.parentElement && element.parentElement.closest(NAVLIKE);
-        const whole = (element.getAttribute('href') || '').trim() === href;
-        const match = whole
-          ? 'a[href=' + quoteAttr(href) + ']'
-          : 'a:is([href=' + quoteAttr(href) + '],[href^=' + quoteAttr(href + '?') + '],[href^=' + quoteAttr(href + '#') + '])';
-        push(TIER_HREF, 'href', (scoped ? NAVLIKE_SCOPE : '') + match);
+        push(TIER_HREF, 'href', (scoped ? NAVLIKE_SCOPE : '') + hrefMatch(element, href));
       }
     }
     attr(TIER_LABEL, 'data-label', 'data-label', 80, true);
     attr(TIER_LABEL, 'aria-label', 'aria-label', 80, true);
+    if (!element.hasAttribute('data-label')) {
+      const holder = element.querySelector('[data-label]');
+      const label = holder ? holder.getAttribute('data-label') : '';
+      if (label && label.length <= 80 && !/\d/.test(label)) {
+        const inner = '[data-label=' + quoteAttr(label) + ']';
+        let single = false;
+        try {
+          single = !element.querySelector('[data-label]:not(' + inner + ')');
+        } catch {
+          single = false;
+        }
+        if (single) push(TIER_LABEL, 'has-label', tag + ':has(' + inner + ')');
+      }
+    }
     const id = element.getAttribute('id') || '';
     const idKind = id ? dom.idKind(id) : '';
     if (idKind === 'stable') push(TIER_ID, 'id', '#' + CSS.escape(id));
@@ -226,6 +243,177 @@
     } catch {
       return false;
     }
+  };
+
+  const LINK_LIMIT = 60;
+  const CHAIN_DEPTH = 4;
+  const ITEM_DEPTH = 12;
+  const PERMALINK = /\d{5,}/;
+
+  const linksIn = container => {
+    const nodes = container.querySelectorAll('a[href],[data-href]');
+    if (!nodes.length || nodes.length > LINK_LIMIT) return null;
+    const entries = [];
+    nodes.forEach((node, order) => {
+      const name = node.localName === 'a' && node.hasAttribute('href') ? 'href' : 'data-href';
+      const value = node.getAttribute(name) || '';
+      if (!value || value !== value.trim() || value.length > 200 || value === '/' || value.startsWith('#') || /^javascript:/i.test(value)) return;
+      const chain = [];
+      let current = node.parentElement;
+      while (current && current !== container) {
+        chain.unshift(CSS.escape(current.localName));
+        current = current.parentElement;
+      }
+      const sel = (name === 'href' ? 'a' : '') + '[' + name + '=' + quoteAttr(value) + ']';
+      entries.push({ node, value, sel, chain, depth: chain.length + 1, order, permalink: PERMALINK.test(value) });
+    });
+    return entries;
+  };
+
+  const extendsValue = (value, base) => value !== base && value.startsWith(base) && /[/?#&]/.test(value[base.length]);
+
+  const anchorLinks = (container, permalinkOnly) => {
+    const entries = linksIn(container);
+    if (!entries) return [];
+    const values = Array.from(new Set(entries.map(entry => entry.value)));
+    const permalinks = values.filter(value => PERMALINK.test(value));
+    const roots = permalinks.filter(value => !permalinks.some(base => extendsValue(value, base)));
+    let wanted = [];
+    if (roots.length >= 1 && roots.length <= 2) wanted = roots;
+    else if (!permalinks.length && values.length === 1 && !permalinkOnly) wanted = values;
+    return entries
+      .filter(entry => wanted.includes(entry.value))
+      .sort((a, b) => a.depth - b.depth || a.order - b.order);
+  };
+
+  const containerCompounds = (element, plain) => {
+    const tag = CSS.escape(element.localName);
+    const out = [];
+    for (const name of TEST_ATTRS) {
+      const value = element.getAttribute(name);
+      if (value && value.length <= 80 && !/\d/.test(value)) out.push(tag + '[' + name + '=' + quoteAttr(value) + ']');
+    }
+    out.push(tag);
+    if (plain) return out;
+    const stable = classTokens(element).filter(isStableClass).slice(0, 2);
+    stable.forEach((_, index) => {
+      out.push(tag + stable.slice(0, index + 1).map(token => '.' + CSS.escape(token)).join(''));
+    });
+    return out;
+  };
+
+  const onlyInside = (selector, container) => {
+    try {
+      return Array.from(document.querySelectorAll(selector)).every(node => container.contains(node));
+    } catch {
+      return false;
+    }
+  };
+
+  const MODULE = 'section,aside,nav,header,footer,form,[role="region"],[role="complementary"],[role="navigation"],[role="search"],[role="dialog"]';
+  const MODULE_NODES = 1500;
+  const MODULE_FORMS = 40;
+  const STATE_DATA = /^data-(state|open|closed|active|selected|checked|disabled|focus|hover|pressed|highlighted|expanded|collapsed|loading|loaded|visible|hidden|dragging|trigger|input|base-ui|radix|headlessui|popper|floating|side|align|orientation|v-|reactroot)/;
+
+  const moduleAnchor = element => {
+    const nodes = element.querySelectorAll('*');
+    if (!nodes.length || nodes.length > MODULE_NODES) return '';
+    const markers = [];
+    const tests = [];
+    const links = [];
+    const prefixes = new Set();
+    const add = (list, form) => {
+      if (!list.includes(form)) list.push(form);
+    };
+    const groups = new Map();
+    for (const child of element.children) {
+      const signature = child.localName + ' ' + (child.getAttribute('class') || '');
+      groups.set(signature, (groups.get(signature) || 0) + 1);
+    }
+    for (const node of nodes) {
+      for (const attr of node.attributes) {
+        if (attr.value === '' && attr.name.startsWith('data-') && !/\d/.test(attr.name) && !STATE_DATA.test(attr.name)) add(markers, '[' + CSS.escape(attr.name) + ']');
+      }
+      for (const name of TEST_ATTRS) {
+        const value = node.getAttribute(name);
+        if (value && value.length <= 80 && !/\d/.test(value)) add(tests, '[' + name + '=' + quoteAttr(value) + ']');
+      }
+      if (node.localName !== 'a') continue;
+      const raw = (node.getAttribute('href') || '').trim();
+      const path = raw.replace(/[?#].*$/, '');
+      if (!path || path === '/' || path.length > 120 || /^javascript:/i.test(path)) continue;
+      const digits = /\d{5,}/.exec(raw);
+      if (digits) {
+        prefixes.add(raw.slice(0, digits.index));
+        continue;
+      }
+      let top = node;
+      while (top.parentElement !== element) top = top.parentElement;
+      const repeated = top !== node && groups.get(top.localName + ' ' + (top.getAttribute('class') || '')) > 1;
+      const form = hrefMatch(node, path);
+      if (!links.some(link => link.form === form)) links.push({ form, rank: (repeated ? 2 : 0) + (raw === path ? 0 : 1), size: path.length });
+    }
+    links.sort((a, b) => a.rank - b.rank || a.size - b.size);
+    const forms = markers.concat(tests);
+    if (prefixes.size === 1) {
+      const prefix = Array.from(prefixes)[0];
+      if (prefix.length >= 4 && /[/=]$/.test(prefix)) forms.push('a[href^=' + quoteAttr(prefix) + ']');
+    }
+    for (const link of links) forms.push(link.form);
+    const tag = CSS.escape(element.localName);
+    for (const form of forms.slice(0, MODULE_FORMS)) {
+      const selector = tag + ':has(' + form + ')';
+      if (LF.isSafeSelector(selector) && isUnique(selector, element)) return selector;
+    }
+    return '';
+  };
+
+  const contentAnchor = (element, options) => {
+    if (element.localName === 'a' || element === document.body || element === document.documentElement) return '';
+    if (dom.matchesSafe(element, MODULE)) return options.permalinkOnly || options.chain ? '' : moduleAnchor(element);
+    const links = anchorLinks(element, options.permalinkOnly);
+    if (!links.length) return '';
+    const compounds = containerCompounds(element, options.plain);
+    const forms = [];
+    for (const link of links) {
+      if (options.chain) {
+        if (link.depth > 1 && link.depth <= CHAIN_DEPTH) forms.push('> ' + link.chain.map(part => part + ' > ').join('') + link.sel);
+        continue;
+      }
+      if (link.depth === 1) forms.push('> ' + link.sel);
+      else if (onlyInside(link.sel, element)) {
+        const time = Array.from(link.node.children).some(child => child.localName === 'time');
+        forms.push(link.sel + (time ? ' > time' : ''));
+      }
+    }
+    for (const form of forms) {
+      for (const compound of compounds) {
+        const selector = compound + ':has(' + form + ')';
+        if (LF.isSafeSelector(selector) && isUnique(selector, element)) return selector;
+      }
+    }
+    return '';
+  };
+
+  const itemAnchored = (element, own, chain) => {
+    let ancestor = element.parentElement;
+    for (let depth = 0; ancestor && depth < ITEM_DEPTH; depth++) {
+      if (ancestor === document.body || ancestor === document.documentElement) break;
+      let anchor = contentAnchor(ancestor, { permalinkOnly: true, chain, plain: true });
+      if (!anchor && !chain && dom.matchesSafe(ancestor, MODULE)) {
+        const strong = candidatesFor(ancestor).find(item => item.tier <= TIER_ID && isUnique(item.sel, ancestor));
+        anchor = strong ? strong.sel : moduleAnchor(ancestor);
+      }
+      if (anchor) {
+        const combinator = depth === 0 ? ' > ' : ' ';
+        for (const candidate of own) {
+          const selector = anchor + combinator + candidate.sel;
+          if (isUnique(selector, element)) return selector;
+        }
+      }
+      ancestor = ancestor.parentElement;
+    }
+    return '';
   };
 
   const strongAnchor = element =>
@@ -271,6 +459,8 @@
     for (const candidate of own) {
       if (candidate.tier <= TIER_HREF && isUnique(candidate.sel, element)) return made(candidate.sel, candidate.kind);
     }
+    const permalinked = contentAnchor(element, { permalinkOnly: true, chain: false });
+    if (permalinked) return made(permalinked, 'has-link');
     const parent = element.parentElement;
     const link = parent ? parent.closest('a[href]') : null;
     if (link) {
@@ -286,8 +476,18 @@
       }
     }
     for (const candidate of own) {
-      if (candidate.tier > TIER_HREF && isUnique(candidate.sel, element)) return made(candidate.sel, candidate.kind);
+      if (candidate.tier > TIER_HREF && candidate.tier <= TIER_ID && isUnique(candidate.sel, element)) return made(candidate.sel, candidate.kind);
     }
+    const linked = contentAnchor(element, { permalinkOnly: false, chain: false });
+    if (linked) return made(linked, 'has-link');
+    for (const candidate of own) {
+      if (candidate.tier === TIER_SHAPE && isUnique(candidate.sel, element)) return made(candidate.sel, candidate.kind);
+    }
+    const inItem =
+      itemAnchored(element, own, false) ||
+      contentAnchor(element, { permalinkOnly: true, chain: true }) ||
+      itemAnchored(element, own, true);
+    if (inItem) return made(inItem, 'has-link');
     const bare = CSS.escape(element.localName);
     let budget = 400;
     let ancestor = parent;

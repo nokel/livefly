@@ -216,7 +216,7 @@
     return sheets;
   };
 
-  const RULE_ANCHORS = ['testid', 'href', 'data-label', 'aria-label', 'id', 'class', 'id-weak', 'position'];
+  const RULE_ANCHORS = ['testid', 'href', 'has-link', 'data-label', 'aria-label', 'has-label', 'id', 'class', 'id-weak', 'position'];
   const RULE_LANDMARKS = ['navlike', 'aside', 'main', 'header', 'footer'];
   const IDENTITY_LIMITS = { tag: 40, role: 40, href: 200, name: 80, text: 80, testid: 80 };
 
