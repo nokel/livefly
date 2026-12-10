@@ -8,7 +8,12 @@
   LF.MAX_POPUPS = 50;
   LF.MAX_NAMES = 1000;
   LF.BOOST_ID = 'lf-boost';
-  LF.BUILD = '1.3.1';
+  LF.BUILD = '1.4.0';
+  LF.YT_HOST = 'youtube.com';
+  LF.MAX_YT_VIDEOS = 5000;
+  LF.MAX_YT_CHANNELS = 2000;
+  LF.YT_VIDEO = /^[A-Za-z0-9_-]{11}$/;
+  LF.YT_CHANNEL = /^UC[A-Za-z0-9_-]{22}$/;
 
   LF.siteKey = hostname => String(hostname || '').toLowerCase().replace(/^www\./, '');
   LF.storageKey = host => LF.SITE_PREFIX + host;
@@ -25,6 +30,7 @@
     cssSrc: '',
     popups: [],
     names: [],
+    yt: { videos: [], channels: [] },
     rev: '',
     updated: 0
   });
@@ -347,9 +353,75 @@
     return { sel: LF.normalizeSelector(raw.sel), name };
   };
 
+  const YT_KINDS = {
+    video: { list: 'videos', pattern: LF.YT_VIDEO, limit: LF.MAX_YT_VIDEOS },
+    channel: { list: 'channels', pattern: LF.YT_CHANNEL, limit: LF.MAX_YT_CHANNELS }
+  };
+
+  const ytName = value =>
+    typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+
+  const ytEntries = (list, pattern) => {
+    const seen = new Set();
+    const out = [];
+    for (const raw of Array.isArray(list) ? list : []) {
+      if (!raw || typeof raw.id !== 'string' || !pattern.test(raw.id) || seen.has(raw.id)) continue;
+      seen.add(raw.id);
+      out.push({ id: raw.id, name: ytName(raw.name), at: Number(raw.at) || 0 });
+    }
+    return out;
+  };
+
+  LF.normalizeYt = raw => {
+    const yt = { videos: [], channels: [] };
+    if (!raw || typeof raw !== 'object') return yt;
+    for (const kind of Object.values(YT_KINDS)) yt[kind.list] = ytEntries(raw[kind.list], kind.pattern);
+    return yt;
+  };
+
+  LF.ytApply = (current, op, now) => {
+    const yt = LF.normalizeYt(current);
+    for (const item of Array.isArray(op && op.remove) ? op.remove : []) {
+      const kind = item && YT_KINDS[item.kind];
+      if (kind) yt[kind.list] = yt[kind.list].filter(entry => entry.id !== item.id);
+    }
+    for (const item of Array.isArray(op && op.add) ? op.add : []) {
+      const kind = item && YT_KINDS[item.kind];
+      if (!kind || typeof item.id !== 'string' || !kind.pattern.test(item.id)) continue;
+      const list = yt[kind.list];
+      if (list.some(entry => entry.id === item.id)) continue;
+      if (list.length >= kind.limit) return { yt: LF.normalizeYt(current), full: kind.list };
+      list.push({ id: item.id, name: ytName(item.name), at: Number(item.at) || now });
+    }
+    return { yt, full: '' };
+  };
+
+  const YT_FEEDS = 'ytd-browse:is([page-subtype="home"],[page-subtype="subscriptions"])';
+  const YT_GRID = YT_FEEDS + ' ytd-rich-grid-renderer';
+  const YT_TILE = (LF.YT_TILE = YT_FEEDS + ' ytd-rich-item-renderer,ytd-watch-next-secondary-results-renderer yt-lockup-view-model');
+  const YT_GRID_SIZES = 12;
+
+  LF.compileYouTube = raw => {
+    const yt = LF.normalizeYt(raw);
+    if (!yt.videos.length && !yt.channels.length) return '';
+    const marks = yt.videos
+      .flatMap(entry => ['[data-lf-v="' + entry.id + '"]', '[data-lf-l="' + entry.id + '"]'])
+      .concat(yt.channels.map(entry => '[data-lf-c~="' + entry.id + '"]'));
+    const out = [':is(' + YT_TILE + '):is(' + marks.join(',') + '){display:none !important}'];
+    for (let count = 1; count <= YT_GRID_SIZES; count++) {
+      out.push(YT_GRID + '[elements-per-row="' + count + '"] > #contents{display:grid !important;grid-template-columns:repeat(' + count + ',minmax(0,1fr)) !important;grid-auto-flow:row dense !important}');
+    }
+    out.push(YT_GRID + '[elements-per-row] > #contents > :not(ytd-rich-item-renderer){grid-column:1 / -1 !important}');
+    out.push(YT_GRID + '[elements-per-row] > #contents > ytd-rich-item-renderer{width:auto !important;margin-left:calc(var(--ytd-rich-grid-item-margin) / 2) !important;margin-right:calc(var(--ytd-rich-grid-item-margin) / 2) !important}');
+    return out.join('\n');
+  };
+
+  LF.ytCount = site => (site && site.yt ? site.yt.videos.length + site.yt.channels.length : 0);
+
   LF.normalizeSite = raw => {
     const site = LF.emptySite();
     if (!raw || typeof raw !== 'object') return site;
+    site.yt = LF.normalizeYt(raw.yt);
     site.enabled = raw.enabled !== false;
     site.popupsEnabled = raw.popupsEnabled !== false;
     site.forceImportant = raw.forceImportant !== false;
@@ -428,12 +500,13 @@
     (site.rules.some(r => Object.keys(r.d).length > 0) ||
       site.css.trim().length > 0 ||
       site.popups.length > 0 ||
-      (site.names || []).length > 0);
+      (site.names || []).length > 0 ||
+      LF.ytCount(site) > 0);
 
   LF.countActive = site => {
     if (!site) return 0;
     let count = 0;
-    if (site.enabled !== false) count += site.rules.filter(r => r.on !== false && Object.keys(r.d).length > 0).length;
+    if (site.enabled !== false) count += site.rules.filter(r => r.on !== false && Object.keys(r.d).length > 0).length + LF.ytCount(site);
     if (site.popupsEnabled !== false) count += site.popups.filter(p => p.on !== false).length;
     return count;
   };

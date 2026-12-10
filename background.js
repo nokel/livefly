@@ -1,6 +1,8 @@
 importScripts('shared.js');
 
-const CONTENT_FILES = ['shared.js', 'dom.js', 'popups.js', 'content.js'];
+const CONTENT_FILES = ['shared.js', 'dom.js', 'popups.js', 'content.js', 'youtube.js'];
+const YOUTUBE_PAGE_FILE = 'youtube-page.js';
+const YOUTUBE_URL = /^https:\/\/www\.youtube\.com\//;
 const POPUP_CLICK_LIMIT = 10;
 const POPUP_CLICK_WINDOW_MS = 60000;
 
@@ -76,6 +78,11 @@ const applyPatch = async (host, patch) => {
     }
   }
   if (patch.removePopup) site.popups = site.popups.filter(popup => popup.id !== patch.removePopup);
+  if (patch.yt) {
+    const result = LF.ytApply(site.yt, patch.yt, Date.now());
+    if (result.full) return { ok: false, full: result.full };
+    site.yt = result.yt;
+  }
   site.rev = LF.uid('v');
   site.updated = Date.now();
   await chrome.storage.local.set({ [key]: site });
@@ -211,6 +218,9 @@ const injectIntoOpenTabs = async () => {
   for (const tab of tabs) {
     try {
       await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: CONTENT_FILES });
+      if (YOUTUBE_URL.test(tab.url || '')) {
+        await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, files: [YOUTUBE_PAGE_FILE], world: 'MAIN' });
+      }
     } catch {
     }
   }

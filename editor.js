@@ -182,6 +182,7 @@
     pending: null,
     undo: [],
     redo: [],
+    ytOwn: [],
     lastRev: '',
     dirty: false,
     saveTimer: 0,
@@ -285,7 +286,7 @@
 
   const isRenamed = element => S.nameMap.has(element);
 
-  const snapshot = () => JSON.stringify({ rules: S.site.rules, names: S.site.names, css: S.site.css, forceImportant: S.site.forceImportant });
+  const snapshot = () => JSON.stringify({ rules: S.site.rules, names: S.site.names, css: S.site.css, forceImportant: S.site.forceImportant, ytOwn: S.ytOwn });
 
   const pushUndo = () => {
     S.undo.push(snapshot());
@@ -301,6 +302,23 @@
     S.site.forceImportant = data.forceImportant;
     LF.prepareCss(S.site);
     rebuildNames();
+    restoreYouTube(data.ytOwn);
+  };
+
+  const restoreYouTube = own => {
+    const has = (list, entry) => list.some(item => item.kind === entry.kind && item.id === entry.id);
+    const add = own.filter(entry => !has(S.ytOwn, entry));
+    const remove = S.ytOwn.filter(entry => !has(own, entry)).map(entry => ({ kind: entry.kind, id: entry.id }));
+    S.ytOwn = own;
+    if (add.length || remove.length) LF.youtube.apply({ add, remove });
+  };
+
+  const hideVideo = video => {
+    pushUndo();
+    S.ytOwn = S.ytOwn.concat(video);
+    deselect();
+    LF.youtube.apply({ add: [video] });
+    toast('The video is hidden. It stays hidden after a reload. The next video takes its place.');
   };
 
   const renderPage = () => {
@@ -546,7 +564,10 @@
 
   const toggleHide = () => {
     if (!S.selEl && !currentRule()) return;
-    setVisibility(visibilityMode(currentRule()) === 'show' ? 'hide' : 'show');
+    const shown = visibilityMode(currentRule()) === 'show';
+    const video = shown && LF.youtube ? LF.youtube.videoOf(S.selEl) : null;
+    if (video) hideVideo(video);
+    else setVisibility(shown ? 'hide' : 'show');
   };
 
   const undo = () => {
@@ -1563,7 +1584,8 @@
   const PANEL_ROW = 'li,[role="listitem"],[data-index],[data-testid="cellInnerDiv"]';
   const PANEL_ROOT =
     'section,aside,article,[role="article"],[role="region"],[role="complementary"],[role="dialog"],' + PANEL_ROW +
-    ',:is(nav,[role="navigation"],[role="menu"],[role="menubar"]) > :is(a,button)';
+    ',:is(nav,[role="navigation"],[role="menu"],[role="menubar"]) > :is(a,button)' +
+    (LF.youtube ? ',' + LF.YT_TILE : '');
   const PICK_CLICKABLE = 'a[href],button,[role="link"],[role="button"],[role="menuitem"],[role="tab"],[role="option"]';
   const PANEL_DEPTH = 12;
   const CLICKABLE_DEPTH = 6;

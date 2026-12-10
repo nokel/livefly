@@ -111,6 +111,7 @@ li .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; whi
 li select { font: inherit; background: var(--field); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 2px 4px; }
 li button { padding: 2px 8px; }
 li.empty { color: var(--muted); background: none; padding-left: 0; }
+li .kind { color: var(--muted); font-size: 11px; }
 
 #transfer { border-top: 1px solid var(--line); }
 #transfer .stack { display: grid; gap: 8px; }

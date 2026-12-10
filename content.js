@@ -61,6 +61,8 @@
     if (core.paused) return [];
     const site = core.renderSite || core.site;
     const sheets = LF.compile(site, { top: isTop, path: location.pathname, boost });
+    const youtube = isTop && site.enabled !== false ? LF.compileYouTube(core.site.yt) : '';
+    if (youtube) sheets.push(youtube);
     for (const css of core.extra) sheets.push(css);
     return sheets;
   };

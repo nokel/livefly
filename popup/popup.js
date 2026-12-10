@@ -39,6 +39,7 @@
   $('host').textContent = host;
   $('host').title = host;
   $('main').hidden = false;
+  $('ytBox').hidden = host !== LF.YT_HOST;
 
   const say = (text, error) => {
     const node = $('message');
@@ -93,6 +94,40 @@
     }
   };
 
+  const renderYouTube = () => {
+    const list = $('ytList');
+    list.textContent = '';
+    $('ytCount').textContent = String(LF.ytCount(site));
+    const entries = site.yt.channels
+      .map(entry => ({ kind: 'channel', entry }))
+      .concat(site.yt.videos.map(entry => ({ kind: 'video', entry })))
+      .sort((a, b) => b.entry.at - a.entry.at);
+    if (!entries.length) {
+      const empty = document.createElement('li');
+      empty.className = 'empty';
+      empty.textContent = 'None yet. Choose "Not interested" or "Don\'t recommend channel" in the menu of a video, or hide a video in the editor.';
+      list.append(empty);
+      return;
+    }
+    for (const { kind, entry } of entries) {
+      const item = document.createElement('li');
+      const label = document.createElement('span');
+      label.className = 'kind';
+      label.textContent = kind === 'channel' ? 'Channel' : 'Video';
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = entry.name || entry.id;
+      name.title = entry.id;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '×';
+      remove.title = 'Show it again';
+      remove.addEventListener('click', () => LF.patch(host, { yt: { remove: [{ kind, id: entry.id }] } }));
+      item.append(label, name, remove);
+      list.append(item);
+    }
+  };
+
   const render = () => {
     $('enabled').checked = site.enabled;
     $('popupsOn').checked = site.popupsEnabled;
@@ -101,9 +136,11 @@
     const parts = [];
     parts.push(edited + ' edited element' + (edited === 1 ? '' : 's'));
     parts.push(site.popups.length + ' remembered popup' + (site.popups.length === 1 ? '' : 's'));
+    if (host === LF.YT_HOST) parts.push(LF.ytCount(site) + ' hidden on YouTube');
     $('summary').textContent = parts.join(' · ');
     if (document.activeElement !== $('css')) $('css').value = site.css;
     renderPopups();
+    if (host === LF.YT_HOST) renderYouTube();
   };
 
   const load = async () => {

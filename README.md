@@ -63,6 +63,22 @@ Safety limits: a remembered popup is clicked at most 7 times per round, at most 
 
 After you change livefly's files, reload the extension on the browser's extensions page, then refresh the page. A page refresh alone loads the new page scripts but keeps the old background script, and livefly shows a banner when it notices that mismatch.
 
+### YouTube: hidden videos and channels
+
+On www.youtube.com, livefly makes YouTube's own hide choices last. YouTube uses "Not interested" and "Don't recommend channel" only as hints for its recommendations. Thus the same video or channel can come back after a refresh. livefly keeps its own list and hides these items on every visit.
+
+- **Not interested** or **Hide** in the menu of a tile: livefly saves the video id. The video does not show again in the Home feed, in the Subscriptions feed or in the sidebar of a watch page.
+- **Don't recommend channel**: livefly saves the channel id and the video id. No video of that channel shows again in these places. This includes a video that the channel made together with another channel. For a video of two channels, livefly saves the first channel.
+- **Hide in the editor** (`H` on a selected tile): livefly saves the video id, not a CSS rule. `Ctrl+Z` takes it back. A click on a tile selects the whole tile.
+- When a tile is hidden, the next video moves into its place, so the rows of the Home and Subscriptions grid stay full. While the list is empty, livefly does not change YouTube's grid.
+- On YouTube, the toolbar popup shows **Hidden on YouTube** with each saved video and channel. The `×` button shows the item again.
+
+How it works:
+
+- `youtube-page.js` runs in the script world of the page, because only there can it read YouTube's tile data. It only reads. It does not change YouTube's data or requests, and it does not click for you. It puts the video id (`data-lf-v`) and the channel ids (`data-lf-c`) on each tile. When you click an item in a tile menu, it finds that item in the tile data by its text and reads its icon name. Thus the menu works in every language.
+- `youtube.js` puts the video id of the tile link (`data-lf-l`) on each tile. Video hides thus continue to work if YouTube changes its tile data. It also checks each id and saves the list through the service worker.
+- A user-origin stylesheet hides each tile that has a saved id. livefly matches items by video id and channel id, never by their position.
+
 ### If something looks wrong
 
 - **Pause edits on this site**: untick "Apply my edits on this site" in the toolbar popup, or press `Alt+Shift+P`.
@@ -74,14 +90,14 @@ After you change livefly's files, reload the extension on the browser's extensio
 
 The design follows what uBlock Origin does for cosmetic filtering. The sources in the [uBlock Origin repository](https://github.com/gorhill/uBlock) (`platform/common/vapi-client.js`, `src/js/contentscript.js`, `src/js/scriptlets/epicker.js`) were read to model these choices:
 
-- **Nothing in the page is touched.** Edits are injected as user-origin stylesheets by the extension (`scripting.insertCSS` with `origin: "USER"`). They add no `<style>` or `<link>` to the page, add no attributes or inline styles, and do not appear in `document.styleSheets`. The page cannot see them, remove them, or detect them with a MutationObserver. This is verified in the end-to-end tests.
+- **Nothing in the page is touched.** Edits are injected as user-origin stylesheets by the extension (`scripting.insertCSS` with `origin: "USER"`). They add no `<style>` or `<link>` to the page, add no attributes or inline styles, and do not appear in `document.styleSheets`. The page cannot see them, remove them, or detect them with a MutationObserver. This is verified in the end-to-end tests. There is one exception. On YouTube, livefly puts three data attributes (`data-lf-v`, `data-lf-l`, `data-lf-c`) on video tiles. A stylesheet uses them to find a tile by its video id and channel ids.
 - **Elements are never removed.** Hiding uses `display: none !important`, and moving uses the individual CSS `translate` property, which composes with the site's own `transform` instead of replacing it and does not reflow neighbours.
 - **User-origin `!important` outranks every author style**, including the site's own `!important` rules and inline `!important` styles, with no specificity games.
 - **No flash of the original page.** The content script runs at `document_start`; a temporary constructed stylesheet bridges the few milliseconds until the user-origin sheet is in place, then removes itself.
 - **One bad rule cannot break the rest.** Each selector gets its own CSS rule, custom CSS goes in its own stylesheet, and every selector and value is validated (no `{`, `}`, `;` injection, balanced brackets and quotes). Rules that would hide `html` or `body` are neutralised.
 - **Stable selectors.** The selector generator prefers ids and test attributes, filters out generated class names (CSS-in-JS and CSS-modules hashes, state classes), verifies uniqueness, and only falls back to `nth-of-type` as a last resort (the same preference uBlock Origin has).
 - **Isolated editor UI.** The editor lives in a closed shadow root appended to `<html>` (not `<body>`, so frameworks that manage the body never see it). Its styles use constructed stylesheets and CSSOM, so strict Content-Security-Policy pages work. While editing, clicks and keys are captured so the page does not react to them, and nothing is left behind afterwards.
-- **Cheap and quiet.** No observers run on pages where you have no popup rules. When they do, they are throttled with a short timer. The timer does not wait for a repaint, because browsers pause painting while a window is covered or minimised.
+- **Cheap and quiet.** No observers run on pages where you have no popup rules. When they do, they are throttled with a short timer. The timer does not wait for a repaint, because browsers pause painting while a window is covered or minimised. On YouTube, two observers put the marks on video tiles. They react only to added elements and to changed links.
 - **Fails safe.** If the extension is reloaded, orphaned scripts stop quietly.
 
 ## Limitations
@@ -94,6 +110,11 @@ The design follows what uBlock Origin does for cosmetic filtering. The sources i
 - Elements inside shadow DOM can only be edited as a whole (their host element).
 - Selectors can stop matching if a site redesigns its markup. The Layers tab shows a match count per layer, and a warning when it is zero, so you can fix the selector.
 - Sites are keyed by hostname without `www.`. `example.com` and `www.example.com` share edits; `shop.example.com` has its own.
+- YouTube: livefly cannot take back YouTube's own feedback. YouTube keeps it in My Activity.
+- YouTube: search results and channel pages are not filtered. livefly covers only www.youtube.com, not m.youtube.com or music.youtube.com.
+- YouTube: a Shorts shelf or a video shelf has a fixed set of tiles. When a tile in a shelf is hidden, the shelf becomes one tile shorter.
+- YouTube: the list holds at most 5000 videos and 2000 channels. A Mix or a playlist is not hidden by the id of its first video.
+- YouTube: if YouTube changes its tile data, the channel hide and the menu detection can stop working until a livefly update fixes them. Video hides then continue through the tile link.
 
 ## Permissions
 
@@ -113,6 +134,8 @@ The design follows what uBlock Origin does for cosmetic filtering. The sources i
 | `popups.js` | Popup recorder and auto-close watcher |
 | `backup.js` | Export and import of saved changes, shared by the toolbar popup and the options page |
 | `editor.js` | The visual editor, injected only when you open it |
+| `youtube.js` | On YouTube: puts the link mark on video tiles, checks the hide choices and saves them |
+| `youtube-page.js` | On YouTube, in the script world of the page: reads tile data, puts the video and channel marks, finds the menu choice |
 | `popup/`, `options/` | Toolbar popup and options page |
 | `tests/` | Unit tests and a browser end-to-end suite |
 
@@ -129,5 +152,7 @@ End-to-end tests (91 checks) launch a separate Vivaldi instance with a throwaway
 ```
 node tests/e2e.js
 ```
+
+YouTube tests: `node --test tests/youtube.test.js` (list, limits, CSS, background saves) and `tests/run-browser.sh youtube` (a saved YouTube page in headless Vivaldi: menu choices in two languages, editor hide and undo, reload in a new order, full rows, the full list).
 
 Set `LIVEFLY_BROWSER` to the path of another Chromium-based browser to test with it. The `tests` folder is not needed to run the extension and can be deleted.
