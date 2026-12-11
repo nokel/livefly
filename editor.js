@@ -331,7 +331,9 @@
     toast({
       shorts: 'All Shorts shelves on YouTube are hidden, on each page and after a reload. Ctrl+Z shows them again.',
       boxes: 'All boxes between the video rows on Home (Breaking news and others) are hidden, also after a reload. Ctrl+Z shows them again.',
-      video: 'The video is hidden. It stays hidden after a reload. The next video takes its place.'
+      mixes: 'All Mixes on YouTube are hidden, on each page and after a reload. The next video takes the place. Ctrl+Z shows them again.',
+      video: 'The video is hidden. It stays hidden after a reload. The next video takes its place.',
+      playlist: 'The playlist is hidden. It stays hidden after a reload. The next video takes its place. Ctrl+Z shows it again.'
     }[entry.kind]);
   };
 

@@ -12,6 +12,8 @@
   const TILE = 'ytd-rich-item-renderer,ytd-watch-next-secondary-results-renderer yt-lockup-view-model';
   const VIDEO = /^[A-Za-z0-9_-]{11}$/;
   const CHANNEL = /^UC[A-Za-z0-9_-]{22}$/;
+  const LIST_ID = /^[A-Za-z0-9_-]{2,64}$/;
+  const LIST_TYPES = ['LOCKUP_CONTENT_TYPE_PLAYLIST', 'LOCKUP_CONTENT_TYPE_PODCAST'];
   const KINDS = { NOT_INTERESTED: 'video', HIDE: 'video', REMOVE: 'channel' };
   const MENUS = ['metadata.lockupMetadataViewModel.menuButton.buttonViewModel.onTap.innertubeCommand', 'menuOnTap.innertubeCommand'];
   const LIST = 'showSheetCommand.panelLoadingStrategy.inlineContent.sheetViewModel.content.listViewModel.listItems';
@@ -52,6 +54,10 @@
     return typeof id === 'string' && VIDEO.test(id) ? id : '';
   };
 
+  const listOf = lockup => (LIST_TYPES.includes(lockup.contentType) && typeof lockup.contentId === 'string' && LIST_ID.test(lockup.contentId) ? lockup.contentId : '');
+
+  const itemIn = lockup => videoOf(lockup) || listOf(lockup);
+
   const channelsOf = lockup => {
     const meta = get(lockup, 'metadata.lockupMetadataViewModel');
     const found = [];
@@ -69,9 +75,8 @@
   const mark = tile => {
     const lockup = lockupOf(tile);
     if (!lockup) return;
-    const video = videoOf(lockup);
     const channels = channelsOf(lockup).join(' ');
-    for (const [name, value] of [['data-lf-v', video], ['data-lf-c', channels]]) {
+    for (const [name, value] of [['data-lf-v', videoOf(lockup)], ['data-lf-p', listOf(lockup)], ['data-lf-c', channels]]) {
       if (!value) tile.removeAttribute(name);
       else if (tile.getAttribute(name) !== value) tile.setAttribute(name, value);
     }
@@ -80,16 +85,18 @@
   const shelves = new WeakMap();
   const broken = new WeakSet();
 
-  const entryVideo = entry => {
+  const entryId = idIn => entry => {
     const lockup = lockupIn(entry && (entry.richItemRenderer || entry));
-    return lockup ? videoOf(lockup) : '';
+    return lockup ? idIn(lockup) : '';
   };
+  const entryVideo = entryId(videoOf);
+  const entryItem = entryId(itemIn);
 
-  const hiddenVideo = tile => {
+  const hiddenItem = tile => {
     const lockup = lockupOf(tile);
-    const link = tile.getAttribute('data-lf-l') || '';
-    const video = lockup ? videoOf(lockup) : tile.getAttribute('data-lf-v') || link;
-    return video && (!lockup || !link || link === video) && !tile.hidden && getComputedStyle(tile).display === 'none' ? video : '';
+    const link = tile.getAttribute('data-lf-l') || tile.getAttribute('data-lf-q') || '';
+    const item = lockup ? itemIn(lockup) : tile.getAttribute('data-lf-v') || tile.getAttribute('data-lf-p') || link;
+    return item && (!lockup || !link || link === item) && !tile.hidden && getComputedStyle(tile).display === 'none' ? item : '';
   };
 
   const draw = (shelf, state) => {
@@ -113,9 +120,9 @@
       }
       const tiles = [...shelf.querySelectorAll(SHELF_TILE)];
       for (const tile of tiles) mark(tile);
-      const hidden = new Set(tiles.map(hiddenVideo));
+      const hidden = new Set(tiles.map(hiddenItem));
       hidden.delete('');
-      const leaving = state.all.filter(entry => !state.out.has(entry) && hidden.has(entryVideo(entry)));
+      const leaving = state.all.filter(entry => !state.out.has(entry) && hidden.has(entryItem(entry)));
       const left = state.all.length - state.out.size;
       box.toggleAttribute('data-lf-e', leaving.length > 0 && leaving.length === left);
       if (!leaving.length || leaving.length === left) return;
@@ -261,7 +268,7 @@
     for (const grid of grids) if (refilled.has(grid)) dedupe(grid);
     refillSoon();
   });
-  observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'data-lf-l'] });
+  observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'data-lf-l', 'data-lf-q'] });
   for (const tile of document.querySelectorAll(TILE)) mark(tile);
   for (const shelf of document.querySelectorAll(SHELF)) fill(shelf);
 
@@ -311,6 +318,7 @@
     const detail = {
       kind,
       video: { id: videoOf(lockup) || source.getAttribute('data-lf-v') || '', name: normal(get(meta, 'title.content') || get(lockup, 'overlayMetadata.primaryText.content')) },
+      list: listOf(lockup),
       channel: channels.length ? { id: channels[0], name: normal(get(meta, 'metadata.contentMetadataViewModel.metadataRows.0.metadataParts.0.text.content')) } : null
     };
     document.dispatchEvent(new CustomEvent(EVENT, { detail: JSON.stringify(detail) }));

@@ -117,7 +117,7 @@
     }
   };
 
-  const CHOICE_NAMES = { shorts: 'All Shorts', boxes: 'All boxes on Home (Breaking news and others)' };
+  const CHOICE_NAMES = { shorts: 'All Shorts', boxes: 'All boxes on Home (Breaking news and others)', mixes: 'All Mixes' };
 
   const renderYouTube = () => {
     const list = $('ytList');
@@ -125,7 +125,7 @@
     $('ytCount').textContent = String(LF.ytCount(site));
     const entries = LF.YT_CHOICES.filter(choice => site.yt[choice])
       .map(choice => ({ kind: choice, entry: { id: '', name: CHOICE_NAMES[choice], at: Infinity } }))
-      .concat(site.yt.channels.map(entry => ({ kind: 'channel', entry })), site.yt.videos.map(entry => ({ kind: 'video', entry })))
+      .concat(site.yt.channels.map(entry => ({ kind: 'channel', entry })), site.yt.videos.map(entry => ({ kind: 'video', entry })), site.yt.lists.map(entry => ({ kind: 'playlist', entry })))
       .sort((a, b) => (b.entry.at === a.entry.at ? 0 : b.entry.at - a.entry.at));
     if (!entries.length) {
       const empty = document.createElement('li');
@@ -138,7 +138,7 @@
       const item = document.createElement('li');
       const label = document.createElement('span');
       label.className = 'kind';
-      label.textContent = { channel: 'Channel', video: 'Video' }[kind] || 'Shelves';
+      label.textContent = { channel: 'Channel', video: 'Video', playlist: 'Playlist', mixes: 'Mixes' }[kind] || 'Shelves';
       const name = document.createElement('span');
       name.className = 'name';
       name.textContent = entry.name || entry.id;

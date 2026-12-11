@@ -8,18 +8,32 @@
   const EVENT = 'livefly-youtube';
   const LIST_EVENT = 'livefly-youtube-list';
   const LINK = /^\/(?:watch\?v=([A-Za-z0-9_-]{11})(?![^#]*[?&]list=)(?:&|$)|shorts\/([A-Za-z0-9_-]{11})$)/;
+  const LIST_LINK = /^\/(?:watch|playlist)\?(?:[^#]*&)?list=([A-Za-z0-9_-]{2,64})(?:[&#]|$)/;
 
-  const linkedVideo = tile => {
+  const linked = (tile, pattern) => {
     for (const link of tile.querySelectorAll('a[href]')) {
-      const found = LINK.exec(link.getAttribute('href'));
+      const found = pattern.exec(link.getAttribute('href'));
       if (found) return found[1] || found[2];
     }
     return '';
   };
 
+  const linkedVideo = tile => linked(tile, LINK);
+  const linkedList = tile => (linkedVideo(tile) ? '' : linked(tile, LIST_LINK));
+
   const markLink = tile => {
-    const id = linkedVideo(tile);
-    if (id && tile.getAttribute('data-lf-l') !== id) tile.setAttribute('data-lf-l', id);
+    const marks = [['data-lf-l', linkedVideo(tile)], ['data-lf-q', linkedList(tile)]];
+    if (!marks.some(([, id]) => id)) return;
+    for (const [name, id] of marks) {
+      if (!id) tile.removeAttribute(name);
+      else if (tile.getAttribute(name) !== id) tile.setAttribute(name, id);
+    }
+  };
+
+  const listEntry = (id, name) => {
+    if (typeof id !== 'string') return null;
+    if (LF.YT_MIX.test(id)) return { kind: 'mixes', id: '' };
+    return LF.YT_LIST.test(id) ? { kind: 'playlist', id, name } : null;
   };
 
   const pending = new Set();
@@ -46,11 +60,15 @@
     if (LF.dom.matchesSafe(element, LF.YT_SHORTS)) return { kind: 'shorts', id: '' };
     if (!core.site.yt.boxes && LF.dom.matchesSafe(element, LF.YT_BOXES)) return { kind: 'boxes', id: '' };
     if (!LF.dom.matchesSafe(element, LF.YT_TILE)) return null;
-    const mark = element.getAttribute('data-lf-v') || '';
-    const id = LF.YT_VIDEO.test(mark) ? mark : linkedVideo(element);
-    if (!id) return null;
     const title = element.querySelector('h3[title], h3 [title]');
-    return { kind: 'video', id, name: title ? title.getAttribute('title') : '' };
+    const name = title ? title.getAttribute('title') : '';
+    const mark = element.getAttribute('data-lf-v') || '';
+    const video = LF.YT_VIDEO.test(mark) ? mark : '';
+    const marked = video ? null : listEntry(element.getAttribute('data-lf-p'), name);
+    const id = video || (marked ? '' : linkedVideo(element));
+    if (id) return { kind: 'video', id, name };
+    const list = marked || listEntry(linkedList(element), name);
+    return list && core.site.yt[list.kind] !== true ? list : null;
   };
 
   let live = true;
@@ -59,7 +77,7 @@
     await core.sync();
     if (!live) return;
     const off = core.paused || core.site.enabled === false;
-    const now = new Set(off ? [] : core.site.yt.videos.concat(core.site.yt.channels).map(entry => entry.id));
+    const now = new Set(off ? [] : core.site.yt.videos.concat(core.site.yt.channels, core.site.yt.lists).map(entry => entry.id));
     if (!off) for (const choice of LF.YT_CHOICES) if (core.site.yt[choice]) now.add(choice);
     const back = [...told].some(id => !now.has(id));
     if (!back && now.size === told.size) return;
@@ -71,11 +89,17 @@
     if (live && area === 'local' && (changes[core.key] || changes[LF.SETTINGS_KEY])) tell();
   };
 
+  const FULL = {
+    videos: LF.MAX_YT_VIDEOS + ' hidden videos',
+    channels: LF.MAX_YT_CHANNELS + ' hidden channels',
+    lists: LF.MAX_YT_LISTS + ' hidden playlists'
+  };
+
   const apply = async op => {
     const before = core.site.yt;
     const result = LF.ytApply(before, op, Date.now());
     if (result.full) {
-      LF.popups.notice('livefly keeps at most ' + (result.full === 'videos' ? LF.MAX_YT_VIDEOS + ' hidden videos' : LF.MAX_YT_CHANNELS + ' hidden channels') + ' on YouTube. Show some again in the livefly toolbar popup first.');
+      LF.popups.notice('livefly keeps at most ' + FULL[result.full] + ' on YouTube. Show some again in the livefly toolbar popup first.');
       return false;
     }
     if (JSON.stringify(result.yt) === JSON.stringify(before)) return true;
@@ -101,6 +125,8 @@
     if (!data || (data.kind !== 'video' && data.kind !== 'channel')) return;
     const add = [];
     if (data.video) add.push({ kind: 'video', id: data.video.id, name: data.video.name });
+    const list = listEntry(data.list, data.video ? data.video.name : '');
+    if (list) add.push(list);
     if (data.kind === 'channel' && data.channel) add.push({ kind: 'channel', id: data.channel.id, name: data.channel.name });
     apply({ add });
   };

@@ -12,8 +12,11 @@
   LF.YT_HOST = 'youtube.com';
   LF.MAX_YT_VIDEOS = 5000;
   LF.MAX_YT_CHANNELS = 2000;
+  LF.MAX_YT_LISTS = 2000;
   LF.YT_VIDEO = /^[A-Za-z0-9_-]{11}$/;
   LF.YT_CHANNEL = /^UC[A-Za-z0-9_-]{22}$/;
+  LF.YT_MIX = /^RD[A-Za-z0-9_-]{1,62}$/;
+  LF.YT_LIST = /^(?!RD)[A-Za-z0-9_-]{2,64}$/;
 
   LF.siteKey = hostname => String(hostname || '').toLowerCase().replace(/^www\./, '');
   LF.storageKey = host => LF.SITE_PREFIX + host;
@@ -30,7 +33,7 @@
     cssSrc: '',
     popups: [],
     names: [],
-    yt: { videos: [], channels: [] },
+    yt: { videos: [], channels: [], lists: [] },
     rev: '',
     updated: 0
   });
@@ -456,10 +459,11 @@
 
   const YT_KINDS = {
     video: { list: 'videos', pattern: LF.YT_VIDEO, limit: LF.MAX_YT_VIDEOS },
-    channel: { list: 'channels', pattern: LF.YT_CHANNEL, limit: LF.MAX_YT_CHANNELS }
+    channel: { list: 'channels', pattern: LF.YT_CHANNEL, limit: LF.MAX_YT_CHANNELS },
+    playlist: { list: 'lists', pattern: LF.YT_LIST, limit: LF.MAX_YT_LISTS }
   };
 
-  LF.YT_CHOICES = ['shorts', 'boxes'];
+  LF.YT_CHOICES = ['shorts', 'boxes', 'mixes'];
 
   const ytName = value =>
     typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) : '';
@@ -476,7 +480,7 @@
   };
 
   LF.normalizeYt = raw => {
-    const yt = { videos: [], channels: [] };
+    const yt = { videos: [], channels: [], lists: [] };
     if (!raw || typeof raw !== 'object') return yt;
     for (const kind of Object.values(YT_KINDS)) yt[kind.list] = ytEntries(raw[kind.list], kind.pattern);
     for (const choice of LF.YT_CHOICES) if (raw[choice] === true) yt[choice] = true;
@@ -508,6 +512,8 @@
   const YT_GRID_SIZES = 12;
   LF.YT_SHELF = 'ytd-rich-section-renderer,grid-shelf-view-model,ytd-reel-shelf-renderer';
   const YT_HOME_ROWS = 'ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents';
+  const YT_HOME_VIDEOS = YT_HOME_ROWS + ':has(> ytd-rich-item-renderer:is([data-lf-v],[data-lf-l]))';
+  const YT_MIX_MARKS = ':is([data-lf-p^="RD"],[data-lf-q^="RD"])';
   LF.YT_BOXES = YT_HOME_ROWS + ' > ytd-rich-section-renderer';
   LF.YT_SHORTS = 'ytd-rich-section-renderer:has(> #content > ytd-rich-shelf-renderer[is-shorts]),grid-shelf-view-model:has(ytm-shorts-lockup-view-model),ytd-reel-shelf-renderer';
 
@@ -516,11 +522,16 @@
     if (!LF.ytCount({ yt })) return '';
     const marks = yt.videos
       .flatMap(entry => ['[data-lf-v="' + entry.id + '"]', '[data-lf-l="' + entry.id + '"]'])
-      .concat(yt.channels.map(entry => '[data-lf-c~="' + entry.id + '"]'), '[data-lf-d]');
+      .concat(
+        yt.channels.map(entry => '[data-lf-c~="' + entry.id + '"]'),
+        yt.lists.flatMap(entry => ['[data-lf-p="' + entry.id + '"]', '[data-lf-q="' + entry.id + '"]']),
+        '[data-lf-d]'
+      );
     const out = [':is(' + YT_TILE + ',lf-probe):is(' + marks.join(',') + '){display:none !important}'];
     out.push(':is(ytd-rich-section-renderer,ytd-rich-shelf-renderer)[data-lf-e]{display:none !important}');
     if (yt.shorts) out.push(':is(' + LF.YT_SHORTS + '){display:none !important}');
-    if (yt.boxes) out.push(YT_HOME_ROWS + ':has(> ytd-rich-item-renderer:is([data-lf-v],[data-lf-l])) > ytd-rich-section-renderer{display:none !important}');
+    if (yt.boxes) out.push(YT_HOME_VIDEOS + ' > ytd-rich-section-renderer{display:none !important}');
+    if (yt.mixes) out.push(':is(' + YT_TILE + ')' + YT_MIX_MARKS + ':not(' + YT_HOME_ROWS + ' > *),' + YT_HOME_VIDEOS + ' > ytd-rich-item-renderer' + YT_MIX_MARKS + '{display:none !important}');
     out.push(':root{--lf-yt:1}');
     for (let count = 1; count <= YT_GRID_SIZES; count++) {
       out.push(YT_GRID + '[elements-per-row="' + count + '"] > #contents{display:grid !important;grid-template-columns:repeat(' + count + ',minmax(0,1fr)) !important;grid-auto-flow:row dense !important}');
@@ -530,7 +541,7 @@
     return out.join('\n');
   };
 
-  LF.ytCount = site => (site && site.yt ? site.yt.videos.length + site.yt.channels.length + LF.YT_CHOICES.filter(choice => site.yt[choice]).length : 0);
+  LF.ytCount = site => (site && site.yt ? site.yt.videos.length + site.yt.channels.length + site.yt.lists.length + LF.YT_CHOICES.filter(choice => site.yt[choice]).length : 0);
 
   LF.normalizeSite = raw => {
     const site = LF.emptySite();
