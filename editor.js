@@ -284,7 +284,8 @@
     const next = new WeakMap();
     for (const entry of S.site.names) {
       const element = dom.qs(entry.sel);
-      if (element) next.set(element, entry.name);
+      const old = S.site.rules.some(rule => rule.sel === entry.sel && rule.name === entry.name && isStopped(rule));
+      if (element && !old) next.set(element, entry.name);
     }
     S.nameMap = next;
   };
@@ -385,6 +386,13 @@
     refreshUI();
   };
 
+  const switchOn = rule => {
+    if (rule.on !== false) return;
+    rule.on = true;
+    if (rule.d.display === 'none') delete rule.d.display;
+    if (/hidden|collapse/.test(rule.d.visibility || '')) delete rule.d.visibility;
+  };
+
   const edit = (fn, coalesce) => {
     const rule = ensureRule();
     if (!rule) return false;
@@ -393,6 +401,7 @@
       return false;
     }
     if (!(coalesce && S.coalesce === coalesce)) pushUndo();
+    switchOn(rule);
     S.coalesce = coalesce || '';
     root.clearTimeout(S.coalesceTimer);
     S.coalesceTimer = root.setTimeout(() => {
@@ -444,7 +453,7 @@
       const own = currentRule();
       if (own) return own;
     }
-    const found = S.site.rules.find(rule => inScope(rule) && dom.qs(rule.sel) === element && dom.countMatches(rule.sel) === 1 && !isStopped(rule));
+    const found = S.site.rules.find(rule => rule.on !== false && inScope(rule) && dom.qs(rule.sel) === element && dom.countMatches(rule.sel) === 1 && !isStopped(rule));
     if (found) return found;
     const rule = newRule(element);
     S.site.rules.unshift(rule);
@@ -557,7 +566,7 @@
   };
 
   const visibilityMode = rule => {
-    if (!rule) return 'show';
+    if (!rule || rule.on === false) return 'show';
     if (rule.d.display === 'none') return 'hide';
     if (/hidden|collapse/.test(rule.d.visibility || '')) return 'ghost';
     return 'show';
@@ -1875,6 +1884,7 @@
   };
 
   const writeSize = (rule, a, value, flexMain) => {
+    switchOn(rule);
     rule.d[a.size] = round(value) + 'px';
     rule.d['box-sizing'] = 'border-box';
     if (flexMain) rule.d.flex = '0 0 auto';
@@ -1951,6 +1961,7 @@
     for (const [rule, order] of rules) {
       const text = String(order);
       if (rule.d.order !== text) {
+        switchOn(rule);
         rule.d.order = text;
         changed = true;
       }
@@ -2175,6 +2186,10 @@
     }
     const rule = ruleById(drag.ruleId);
     if (!rule) return;
+    if (rule.on === false) {
+      switchOn(rule);
+      makeTransformable(rule, drag.el);
+    }
     let dx = point.x - drag.start.x;
     let dy = point.y - drag.start.y;
     if (drag.kind === 'move') {
