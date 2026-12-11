@@ -135,6 +135,177 @@
     return 'stable';
   };
 
+  const HEX = /^[0-9a-fA-F]{1,6}/;
+
+  const readName = (text, at, whole) => {
+    let name = '';
+    let i = at;
+    while (i < text.length) {
+      const c = text[i];
+      if (c === '\\') {
+        const hex = HEX.exec(text.slice(i + 1, i + 7));
+        if (hex) {
+          const code = Number.parseInt(hex[0], 16);
+          name += String.fromCodePoint(code > 0 && code <= 0x10ffff ? code : 0xfffd);
+          i += 1 + hex[0].length;
+          if (text[i] === ' ') i++;
+        } else {
+          name += text[i + 1] || '';
+          i += 2;
+        }
+      } else if (whole || /[\w-]/.test(c) || c > '\u007f') {
+        name += c;
+        i++;
+      } else {
+        break;
+      }
+    }
+    return { name, end: i };
+  };
+
+  const POSITION_PSEUDO = /^:nth-(?:last-)?(?:child|of-type)\(/i;
+  const ID_ATTR = /^\[\s*id\s*=\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^\]\s]+))\s*(?:[is]\s*)?\]/i;
+
+  const selectorFacts = selector => {
+    const text = LF.normalizeSelector(selector);
+    const ids = [];
+    let position = false;
+    let quote = '';
+    let bracket = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quote) {
+        if (c === '\\') i++;
+        else if (c === quote) quote = '';
+      } else if (c === '\\') {
+        i++;
+      } else if (c === '"' || c === "'") {
+        quote = c;
+      } else if (bracket) {
+        if (c === ']') bracket = false;
+      } else if (c === '[') {
+        bracket = true;
+        const match = ID_ATTR.exec(text.slice(i));
+        if (match) ids.push(readName(match[1] || match[2] || match[3] || '', 0, true).name);
+      } else if (c === '#') {
+        const read = readName(text, i + 1, false);
+        ids.push(read.name);
+        i = read.end - 1;
+      } else if (c === ':' && POSITION_PSEUDO.test(text.slice(i, i + 24))) {
+        position = true;
+      }
+    }
+    return { ids, position };
+  };
+
+  const partAudit = part => {
+    const facts = selectorFacts(part);
+    const kinds = facts.ids.map(dom.idKind);
+    if (kinds.includes('generated')) return 'dead';
+    return facts.position || kinds.includes('counter') || kinds.includes('random') ? 'fragile' : 'ok';
+  };
+
+  const auditOf = selector => {
+    const parts = LF.splitTopLevel(LF.normalizeSelector(selector), ',').map(part => part.trim()).filter(Boolean);
+    const kinds = parts.map(partAudit);
+    const live = parts.filter((part, index) => kinds[index] !== 'dead');
+    const audit = parts.length && !live.length ? 'dead' : kinds.includes('fragile') ? 'fragile' : 'ok';
+    return { audit, parts: parts.length, live: live.length === parts.length ? selector : live.join(', ') };
+  };
+
+  dom.auditSelector = selector => auditOf(selector).audit;
+
+  const AUDIT_MEMO = 2000;
+  const audits = new Map();
+
+  const auditFor = rule => {
+    let found = audits.get(rule.sel);
+    if (!found) {
+      if (audits.size >= AUDIT_MEMO) audits.clear();
+      found = auditOf(rule.sel);
+      audits.set(rule.sel, found);
+    }
+    return found;
+  };
+
+  const isOld = rule => Boolean(rule) && rule.v !== 2;
+
+  dom.auditRule = rule => (isOld(rule) ? auditFor(rule).audit : '');
+
+  dom.liveSelector = rule => (isOld(rule) ? auditFor(rule).live : rule.sel);
+
+  dom.auditRules = rules => {
+    const found = { dead: [], fragile: [], ok: [] };
+    for (const rule of rules || []) {
+      const audit = Object.keys(rule.d || {}).length ? dom.auditRule(rule) : '';
+      if (audit) found[audit].push(rule);
+    }
+    return found;
+  };
+
+  const lastCompound = text => {
+    let depth = 0;
+    let quote = '';
+    let start = 0;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quote) {
+        if (c === '\\') i++;
+        else if (c === quote) quote = '';
+      } else if (c === '\\') i++;
+      else if (c === '"' || c === "'") quote = c;
+      else if (c === '(' || c === '[') depth++;
+      else if (c === ')' || c === ']') depth = Math.max(0, depth - 1);
+      else if (depth === 0 && /[\s>+~]/.test(c)) start = i + 1;
+    }
+    return text.slice(start);
+  };
+
+  const ownText = (compound, values) => {
+    let own = '';
+    let depth = 0;
+    let quote = '';
+    for (let i = 0; i < compound.length; i++) {
+      const c = compound[i];
+      const outside = depth === 0;
+      const quoted = Boolean(quote);
+      if (c === '\\') {
+        if (outside && (values || !quoted)) own += c + (compound[i + 1] || '');
+        i++;
+        continue;
+      }
+      if (quoted) {
+        if (c === quote) quote = '';
+      } else if (c === '"' || c === "'") quote = c;
+      else if (c === '(') depth++;
+      else if (c === ')') depth = Math.max(0, depth - 1);
+      if (outside && depth === 0 && (values || (!quoted && !quote))) own += c;
+    }
+    return own;
+  };
+
+  const EXACT_ATTRS = [
+    ['testid', new RegExp('\\[\\s*(?:' + TEST_ATTRS.join('|') + ')\\s*=', 'i')],
+    ['href', /\[\s*href\s*=/i],
+    ['data-label', /\[\s*data-label\s*=/i],
+    ['aria-label', /\[\s*aria-label\s*=/i]
+  ];
+
+  const exactAnchor = selector => {
+    const last = lastCompound(LF.normalizeSelector(selector));
+    const names = ownText(last, false);
+    const attr = EXACT_ATTRS.find(([, mark]) => mark.test(names));
+    if (attr) return attr[0];
+    const ids = selectorFacts(ownText(last, true)).ids;
+    return ids.length > 0 && ids.every(id => dom.idKind(id) === 'stable') ? 'id' : '';
+  };
+
+  dom.adoptAnchor = rule => {
+    if (!isOld(rule)) return '';
+    const found = auditFor(rule);
+    return found.audit === 'ok' && found.parts === 1 ? exactAnchor(rule.sel) : '';
+  };
+
   const modulePrefix = token => {
     const match = /^(.{3,}?__)[A-Za-z0-9_-]{4,12}$/.exec(token);
     return match && looksGenerated(token) ? match[1] : '';

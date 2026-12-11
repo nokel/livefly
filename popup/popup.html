@@ -24,6 +24,14 @@
 
     <p class="msg" id="message" hidden></p>
 
+    <div class="old" id="dead" hidden>
+      <p id="deadText"></p>
+      <div class="buttons">
+        <button type="button" id="deadPick">Pick again</button>
+        <button type="button" id="deadDelete">Delete them</button>
+      </div>
+    </div>
+
     <div class="switches">
       <label class="switch"><input type="checkbox" id="enabled"><span>Apply my edits on this site</span></label>
       <label class="switch"><input type="checkbox" id="popupsOn"><span>Auto-close remembered popups</span></label>
@@ -36,6 +44,7 @@
 
     <p class="summary" id="summary"></p>
     <p class="checks" id="checks" hidden></p>
+    <p class="checks note" id="fragile" hidden><span id="fragileText"></span><button type="button" id="fragileClose" class="link" title="Do not show this again">×</button></p>
 
     <details id="cssBox" open>
       <summary>Custom CSS for this site</summary>
@@ -72,6 +81,7 @@
   </section>
 
   <script src="../shared.js"></script>
+  <script src="../dom.js"></script>
   <script src="../backup.js"></script>
   <script src="popup.js"></script>
 </body>

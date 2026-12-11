@@ -144,7 +144,7 @@
     .lrow .btn { height: 22px; padding: 0 4px; }
     .lstatus { margin: -2px 0 3px 32px; font-size: 11px; color: #9aa0ae; }
     .lstatus.repaired { color: #7fd69a; }
-    .lstatus.stopped { color: #ff8d98; }
+    .lstatus.stopped, .lstatus.dead { color: #ff8d98; }
     .lhead { display: flex; gap: 4px; align-items: center; margin: 0 0 6px; }
     .lhead input { flex: 1; }
     .tree { margin: 4px 0 0; }
@@ -252,7 +252,9 @@
 
   const ruleById = id => S.site.rules.find(rule => rule.id === id) || null;
   const currentRule = () => (S.selRuleId ? ruleById(S.selRuleId) : null);
-  const inScope = rule => !rule.page || rule.page === location.pathname;
+  const isDead = rule => dom.auditRule(rule) === 'dead';
+  const ruleElements = rule => (isDead(rule) ? [] : dom.qsa(rule.sel));
+  const inScope = rule => (!rule.page || rule.page === location.pathname) && !isDead(rule);
 
   const ruleFor = element => {
     let found = null;
@@ -364,7 +366,7 @@
 
   const refreshMatches = () => {
     const next = new Map();
-    for (const rule of S.site.rules) next.set(rule.id, dom.qsa(rule.sel).slice(0, 40));
+    for (const rule of S.site.rules) next.set(rule.id, ruleElements(rule).slice(0, 40));
     S.matches = next;
   };
 
@@ -476,7 +478,7 @@
   };
 
   const selectRule = rule => {
-    const element = dom.qs(rule.sel);
+    const element = ruleElements(rule)[0] || null;
     S.childTrail = [];
     S.selEl = element;
     S.selRuleId = rule.id;
@@ -1110,7 +1112,7 @@
           onclick: event => {
             event.stopPropagation();
             S.selRuleId = rule.id;
-            S.selEl = dom.qs(rule.sel);
+            S.selEl = ruleElements(rule)[0] || null;
             toggleHide();
           }
         }, icon(hidden ? 'eyeOff' : 'eye')),
@@ -1131,6 +1133,7 @@
           }
         }, icon('trash')));
       ui.layerList.append(row);
+      if (isDead(rule)) ui.layerList.append(h('div', { class: 'lstatus dead', text: LF.DEAD_TEXT, title: 'This selector uses an id that the site makes new on each load. Pick the item again, then delete this layer.' }));
       const status = core.guard.status(rule);
       if (status) ui.layerList.append(h('div', { class: 'lstatus ' + status, text: LF.STATUS_TEXT[status], title: status === 'repaired' && rule.history ? 'Before: ' + rule.history[0] : '' }));
     }

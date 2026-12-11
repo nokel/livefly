@@ -41,11 +41,34 @@
   $('main').hidden = false;
   $('ytBox').hidden = host !== LF.YT_HOST;
 
-  const say = (text, error) => {
+  const say = (text, error, action) => {
     const node = $('message');
     node.hidden = !text;
     node.textContent = text || '';
     node.classList.toggle('error', Boolean(error));
+    if (!text || !action) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'link';
+    button.textContent = action.label;
+    button.addEventListener('click', action.run);
+    node.append(button);
+  };
+
+  const removals = count => (count === 1 ? '1 old removal' : count + ' old removals');
+
+  const renderOld = () => {
+    const found = LF.dom.auditRules(site.rules);
+    const dead = found.dead.length;
+    const fragile = found.fragile.length;
+    $('dead').hidden = !dead;
+    $('deadText').textContent = removals(dead) + ' on this site cannot work any more.';
+    $('deadDelete').textContent = dead === 1 ? 'Delete it' : 'Delete them';
+    $('fragile').hidden = !fragile || site.fragileClosed === true;
+    $('fragileText').textContent =
+      fragile === 1
+        ? '1 removal uses a position and can hide a different item. Pick it again to fix this.'
+        : fragile + ' removals use a position and can hide a different item. Pick them again to fix this.';
   };
 
   const finish = () => {
@@ -140,6 +163,7 @@
     if (host === LF.YT_HOST) parts.push(LF.ytCount(site) + ' hidden on YouTube');
     $('summary').textContent = parts.join(' · ');
     if (document.activeElement !== $('css')) $('css').value = site.css;
+    renderOld();
     renderPopups();
     if (host === LF.YT_HOST) renderYouTube();
   };
@@ -179,6 +203,24 @@
       say((response && response.error) || 'Could not open the editor on this page. Reload the page and try again.', true);
     }
   });
+
+  $('deadPick').addEventListener('click', () => $('edit').click());
+
+  $('deadDelete').addEventListener('click', async () => {
+    const ids = LF.dom.auditRules(site.rules).dead.map(rule => rule.id);
+    const reply = await LF.patch(host, { removeRules: ids });
+    const removed = (reply && reply.removed) || [];
+    if (!removed.length) return;
+    say('Deleted ' + removals(removed.length) + '.', false, {
+      label: 'Undo',
+      run: async () => {
+        await LF.patch(host, { restoreRules: removed });
+        say(removed.length === 1 ? 'The old removal is back.' : 'The ' + removals(removed.length) + ' are back.');
+      }
+    });
+  });
+
+  $('fragileClose').addEventListener('click', () => LF.patch(host, { set: { fragileClosed: true } }));
 
   $('remember').addEventListener('click', async () => {
     const response = await LF.send({ t: 'record:begin', tabId: tab.id });

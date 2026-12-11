@@ -317,6 +317,7 @@
   const RULE_UPDATE_FIELDS = ['sel', 'anchor', 'idn', 'history', 'v'];
   LF.MAX_HISTORY = 5;
   LF.STATUS_TEXT = { repaired: 'found again and fixed', stopped: 'hits a different item now', absent: 'not on this page' };
+  LF.DEAD_TEXT = 'does not work any more';
 
   LF.isWeakAnchor = anchor => WEAK_ANCHORS.includes(anchor);
 
@@ -401,6 +402,31 @@
     if (!next || JSON.stringify(next) === JSON.stringify(site.rules[at])) return false;
     site.rules[at] = next;
     return true;
+  };
+
+  LF.removeRules = (site, ids) => {
+    const wanted = new Set(Array.isArray(ids) ? ids : []);
+    const removed = [];
+    site.rules.forEach((rule, at) => {
+      if (wanted.has(rule.id)) removed.push({ at, rule });
+    });
+    site.rules = site.rules.filter(rule => !wanted.has(rule.id));
+    return removed;
+  };
+
+  LF.restoreRules = (site, entries) => {
+    const list = (Array.isArray(entries) ? entries : [])
+      .map(entry => ({ at: Math.max(0, Math.floor(Number(entry && entry.at)) || 0), rule: normalizeRule(entry && entry.rule) }))
+      .filter(entry => entry.rule)
+      .sort((a, b) => a.at - b.at);
+    let restored = 0;
+    for (const entry of list) {
+      if (site.rules.length >= LF.MAX_RULES) break;
+      if (site.rules.some(rule => rule.id === entry.rule.id)) continue;
+      site.rules.splice(Math.min(entry.at, site.rules.length), 0, entry.rule);
+      restored++;
+    }
+    return restored;
   };
 
   const normalizePopup = raw => {
@@ -506,6 +532,7 @@
     site.rev = typeof raw.rev === 'string' ? raw.rev : '';
     site.updated = Number(raw.updated) || 0;
     if (LF.scrollMode(raw) !== 'bar') site.scroll = raw.scroll;
+    if (raw.fragileClosed === true) site.fragileClosed = true;
     if (Array.isArray(raw.rules)) {
       site.rules = raw.rules.map(normalizeRule).filter(Boolean).slice(0, LF.MAX_RULES);
     }

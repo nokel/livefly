@@ -62,7 +62,10 @@ const applyPatch = async (host, patch) => {
     if (LF.scrollMode(set) === 'bar') delete site.scroll;
     else site.scroll = set.scroll;
   }
+  if (set.fragileClosed === true) site.fragileClosed = true;
   if (Array.isArray(set.rules)) site.rules = LF.normalizeSite({ rules: set.rules }).rules;
+  const removed = Array.isArray(patch.removeRules) ? LF.removeRules(site, patch.removeRules) : null;
+  if (Array.isArray(patch.restoreRules)) LF.restoreRules(site, patch.restoreRules);
   if (Array.isArray(set.popups)) site.popups = LF.normalizeSite({ popups: set.popups }).popups;
   if (Array.isArray(set.names)) site.names = LF.normalizeSite({ names: set.names }).names;
   if (patch.addPopup) {
@@ -93,7 +96,7 @@ const applyPatch = async (host, patch) => {
   site.rev = LF.uid('v');
   site.updated = Date.now();
   await chrome.storage.local.set({ [key]: site });
-  return { ok: true, rev: site.rev };
+  return removed ? { ok: true, rev: site.rev, removed } : { ok: true, rev: site.rev };
 };
 
 const patchSite = (host, patch) => {

@@ -70,6 +70,7 @@
   const guard = (core.guard = {
     state: new Map(),
     rules: [],
+    old: [],
     weak: false,
     watching: false,
     frame: 0,
@@ -95,10 +96,36 @@
     return LF.isWeakAnchor(rule.anchor) && !(entry && entry.confirmed);
   };
 
-  const guardedRules = () => {
+  const isDead = rule => LF.dom.auditRule(rule) === 'dead';
+
+  const isAdoptable = rule => rule.on !== false && Object.keys(rule.d).length > 0 && Boolean(LF.dom.adoptAnchor(rule));
+
+  const withoutDeadParts = rule => {
+    const sel = LF.dom.liveSelector(rule);
+    return sel === rule.sel ? rule : Object.assign({}, rule, { sel });
+  };
+
+  const listRules = () => {
     const site = core.renderSite || core.site;
-    if (!isTop || !core.ready || core.paused || site.enabled === false) return [];
-    return site.rules.filter(rule => LF.isGuarded(rule) && (!rule.page || rule.page === location.pathname));
+    const live = isTop && core.ready && !core.paused && site.enabled !== false;
+    const here = live ? site.rules.filter(rule => !rule.page || rule.page === location.pathname) : [];
+    guard.rules = here.filter(LF.isGuarded);
+    guard.old = here.filter(isAdoptable);
+    guard.weak = guard.rules.some(rule => LF.isWeakAnchor(rule.anchor));
+  };
+
+  const adopt = () => {
+    if (!guard.old.length || core.renderSite || core.editorHook || document.readyState !== 'complete') return;
+    let adopted = false;
+    for (const rule of guard.old) {
+      const matches = LF.dom.qsa(rule.sel);
+      if (matches.length !== 1) continue;
+      const changes = { idn: LF.dom.identityOf(matches[0]), anchor: LF.dom.adoptAnchor(rule), v: 2 };
+      Object.assign(rule, changes);
+      LF.patch(core.host, { updateRule: { id: rule.id, changes } });
+      adopted = true;
+    }
+    if (adopted) listRules();
   };
 
   guard.status = rule => {
@@ -121,7 +148,9 @@
   const desired = boost => {
     if (core.paused) return [];
     const drawn = core.renderSite || core.site;
-    const site = isTop && drawn.rules.some(isHeld) ? Object.assign({}, drawn, { rules: drawn.rules.filter(rule => !isHeld(rule)) }) : drawn;
+    const skipped = rule => isDead(rule) || (isTop && isHeld(rule));
+    const rules = drawn.rules.filter(rule => !skipped(rule)).map(withoutDeadParts);
+    const site = rules.length === drawn.rules.length && rules.every((rule, index) => rule === drawn.rules[index]) ? drawn : Object.assign({}, drawn, { rules });
     const sheets = LF.compile(site, { top: isTop, path: location.pathname, boost });
     const youtube = isTop && site.enabled !== false ? LF.compileYouTube(core.site.yt) : '';
     if (youtube) sheets.push(youtube);
@@ -235,7 +264,7 @@
     for (const rule of lost) {
       const entry = guardEntry(rule);
       const target = found ? found.get(rule.id) : null;
-      const taken = target && (core.site.rules.some(other => other !== rule && other.on !== false && LF.dom.matchesSafe(target, other.sel)));
+      const taken = target && (core.site.rules.some(other => other !== rule && other.on !== false && !isDead(other) && LF.dom.matchesSafe(target, LF.dom.liveSelector(other))));
       const made = target && !taken ? LF.dom.selectorFor(target) : null;
       if (made && made.unique && made.sel !== rule.sel && LF.isSafeSelector(made.sel)) {
         repair(rule, made, entry, target);
@@ -249,13 +278,14 @@
   };
 
   guard.look = full => {
-    const rules = guard.rules;
-    if (!rules.length) return;
     const started = root.performance.now();
     if (full) {
       guard.lastFull = started;
       guard.dirty = false;
+      adopt();
     }
+    const rules = guard.rules;
+    if (!rules.length) return;
     const before = JSON.stringify(guard.summary());
     const lost = [];
     let moved = false;
@@ -317,13 +347,12 @@
   };
 
   guard.review = () => {
-    guard.rules = guardedRules();
-    guard.weak = guard.rules.some(rule => LF.isWeakAnchor(rule.anchor));
+    listRules();
     const site = core.renderSite || core.site;
     for (const id of guard.state.keys()) {
       if (!site.rules.some(rule => rule.id === id)) guard.state.delete(id);
     }
-    if (!guard.rules.length) {
+    if (!guard.rules.length && !guard.old.length) {
       guardStop();
       return;
     }
@@ -335,7 +364,7 @@
   };
 
   const guardLater = () => {
-    if (guard.rules.length) guard.look(true);
+    if (guard.rules.length || guard.old.length) guard.look(true);
   };
   document.addEventListener('DOMContentLoaded', guardLater);
   root.addEventListener('load', guardLater);
@@ -353,7 +382,7 @@
   };
 
   const report = () => {
-    if (isTop) LF.send({ t: 'status', count: core.paused ? 0 : LF.countActive(core.site) });
+    if (isTop) LF.send({ t: 'status', count: core.paused ? 0 : LF.countActive(Object.assign({}, core.site, { rules: core.site.rules.filter(rule => !isDead(rule)) })) });
   };
 
   const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
