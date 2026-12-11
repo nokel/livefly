@@ -44,7 +44,7 @@
   const entryOf = element => {
     if (!element || element.nodeType !== 1) return null;
     if (LF.dom.matchesSafe(element, LF.YT_SHORTS)) return { kind: 'shorts', id: '' };
-    if (LF.dom.matchesSafe(element, LF.YT_BOXES)) return { kind: 'boxes', id: '' };
+    if (!core.site.yt.boxes && LF.dom.matchesSafe(element, LF.YT_BOXES)) return { kind: 'boxes', id: '' };
     if (!LF.dom.matchesSafe(element, LF.YT_TILE)) return null;
     const mark = element.getAttribute('data-lf-v') || '';
     const id = LF.YT_VIDEO.test(mark) ? mark : linkedVideo(element);

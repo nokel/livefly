@@ -507,7 +507,8 @@
   const YT_TILE = (LF.YT_TILE = YT_FEEDS + ' ytd-rich-item-renderer,ytd-watch-next-secondary-results-renderer yt-lockup-view-model');
   const YT_GRID_SIZES = 12;
   LF.YT_SHELF = 'ytd-rich-section-renderer,grid-shelf-view-model,ytd-reel-shelf-renderer';
-  LF.YT_BOXES = 'ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents > ytd-rich-section-renderer';
+  const YT_HOME_ROWS = 'ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents';
+  LF.YT_BOXES = YT_HOME_ROWS + ' > ytd-rich-section-renderer';
   LF.YT_SHORTS = 'ytd-rich-section-renderer:has(> #content > ytd-rich-shelf-renderer[is-shorts]),grid-shelf-view-model:has(ytm-shorts-lockup-view-model),ytd-reel-shelf-renderer';
 
   LF.compileYouTube = raw => {
@@ -519,7 +520,7 @@
     const out = [':is(' + YT_TILE + ',lf-probe):is(' + marks.join(',') + '){display:none !important}'];
     out.push(':is(ytd-rich-section-renderer,ytd-rich-shelf-renderer)[data-lf-e]{display:none !important}');
     if (yt.shorts) out.push(':is(' + LF.YT_SHORTS + '){display:none !important}');
-    if (yt.boxes) out.push(LF.YT_BOXES + '{display:none !important}');
+    if (yt.boxes) out.push(YT_HOME_ROWS + ':has(> ytd-rich-item-renderer:is([data-lf-v],[data-lf-l])) > ytd-rich-section-renderer{display:none !important}');
     out.push(':root{--lf-yt:1}');
     for (let count = 1; count <= YT_GRID_SIZES; count++) {
       out.push(YT_GRID + '[elements-per-row="' + count + '"] > #contents{display:grid !important;grid-template-columns:repeat(' + count + ',minmax(0,1fr)) !important;grid-auto-flow:row dense !important}');

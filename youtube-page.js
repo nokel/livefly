@@ -145,7 +145,7 @@
     const contents = grid.data && grid.data.contents;
     if (!Array.isArray(contents) || grid.querySelector(LOADER)) return false;
     const last = contents[contents.length - 1];
-    return !(last && last.continuationItemRenderer) && contents.some(entryVideo);
+    return Boolean(last) && !last.continuationItemRenderer;
   };
 
   const mainFeed = grid => {
