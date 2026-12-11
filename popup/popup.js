@@ -131,6 +131,7 @@
   const render = () => {
     $('enabled').checked = site.enabled;
     $('popupsOn').checked = site.popupsEnabled;
+    $('keepScroll').checked = site.keepScroll !== false;
     $('force').checked = site.forceImportant !== false;
     const edited = site.rules.filter(rule => Object.keys(rule.d).length > 0).length;
     const parts = [];
@@ -173,6 +174,7 @@
 
   $('enabled').addEventListener('change', () => LF.patch(host, { set: { enabled: $('enabled').checked } }));
   $('popupsOn').addEventListener('change', () => LF.patch(host, { set: { popupsEnabled: $('popupsOn').checked } }));
+  $('keepScroll').addEventListener('change', () => LF.patch(host, { set: { keepScroll: $('keepScroll').checked } }));
 
   let cssTimer = 0;
   const saveCss = async () => {

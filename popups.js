@@ -14,7 +14,6 @@
   const LEARN_COVER = 0.35;
   const LEARN_TRIES = 3;
   const IDENTITY = ['data-test-id', 'data-testid', 'data-test', 'data-qa', 'role', 'aria-label'];
-  const UNLOCK_CSS = 'html,body{overflow:auto !important;overflow-y:auto !important}';
 
   let clicked = new WeakMap();
   const running = new WeakSet();
@@ -80,13 +79,6 @@
     root.setTimeout(() => probe(label + '+1500'), 1500);
   };
 
-  const unlockScroll = () => {
-    const core = LF.core;
-    if (!core || core.extra.has(UNLOCK_CSS) || !LF.dom.isScrollLocked()) return;
-    core.extra.add(UNLOCK_CSS);
-    core.sync();
-  };
-
   const fallbackHide = rule => {
     const core = LF.core;
     if (!core || !rule.hide.length) return;
@@ -95,8 +87,7 @@
       .map(selector => selector + '{display:none !important}')
       .join('\n');
     if (css) core.extra.add(css);
-    unlockScroll();
-    core.sync();
+    core.sync().then(core.scroll.check);
   };
 
   const allowClick = rule => {
@@ -212,7 +203,7 @@
 
   const handle = async rule => {
     if (rule.strategy === 'hide') {
-      if (rule.hide.some(selector => LF.dom.qs(selector))) unlockScroll();
+      if (rule.hide.some(selector => LF.dom.qs(selector))) LF.core.scroll.schedule();
       return;
     }
     if (!rule.close) return;

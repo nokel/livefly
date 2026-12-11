@@ -58,6 +58,10 @@ const applyPatch = async (host, patch) => {
   for (const field of ['enabled', 'popupsEnabled', 'forceImportant', 'css', 'cssC', 'cssSrc']) {
     if (field in set) site[field] = set[field];
   }
+  if ('keepScroll' in set) {
+    if (set.keepScroll === false) site.keepScroll = false;
+    else delete site.keepScroll;
+  }
   if (Array.isArray(set.rules)) site.rules = LF.normalizeSite({ rules: set.rules }).rules;
   if (Array.isArray(set.popups)) site.popups = LF.normalizeSite({ popups: set.popups }).popups;
   if (Array.isArray(set.names)) site.names = LF.normalizeSite({ names: set.names }).names;

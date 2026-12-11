@@ -39,6 +39,7 @@
 
   core.dispose = () => {
     core.setEventHook(null);
+    core.scroll.stop();
     core.editorHook = null;
     const editor = LF.editor;
     if (editor && editor.state && editor.state.active) {
@@ -143,6 +144,188 @@
     if (isTop) LF.send({ t: 'status', count: core.paused ? 0 : LF.countActive(core.site) });
   };
 
+  const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
+  const INPUT_EVENTS = ['pointerdown', 'click', 'keydown'];
+  const TRY_EVENTS = ['wheel', 'touchmove', 'keydown'];
+  const DIALOGS = 'dialog[open],[aria-modal="true"]';
+  const DIALOG_ATTRIBUTES = ['open', 'aria-modal', 'class', 'style', 'hidden'];
+  const USER_MS = 2000;
+  const CHECK_MS = 100;
+  const TRY_MS = 250;
+  const SETTLE_ROUNDS = 8;
+  const MAX_OPEN_STATES = 32;
+
+  const scroll = (core.scroll = {
+    css: '',
+    kinds: [],
+    steadyX: false,
+    open: new Set(),
+    dialogs: new WeakMap(),
+    input: -Infinity,
+    moved: -Infinity,
+    body: null,
+    timer: 0,
+    tryTimer: 0,
+    watchTimer: 0,
+    busy: false,
+    again: false,
+    check: () => {},
+    schedule: () => {},
+    stop: () => {}
+  });
+
+  const startScroll = () => {
+    const userDialogShown = () => {
+      const now = root.performance.now();
+      let shown = false;
+      for (const element of LF.dom.qsa(DIALOGS)) {
+        if (!LF.dom.isShown(element)) {
+          scroll.dialogs.delete(element);
+          continue;
+        }
+        if (!scroll.dialogs.has(element)) scroll.dialogs.set(element, now - scroll.input <= USER_MS);
+        if (scroll.dialogs.get(element)) shown = true;
+      }
+      return shown;
+    };
+
+    const plan = () => {
+      const none = { kinds: [], top: 0, left: 0 };
+      if (!core.ready || core.paused || core.site.keepScroll === false) return none;
+      if (userDialogShown()) return none;
+      const signature = LF.dom.rootSignature();
+      if (scroll.kinds.length && scroll.open.has(signature)) return none;
+      const lock = LF.dom.scrollLock(scroll.steadyX);
+      if (!scroll.kinds.length) {
+        if (lock.steadyX) scroll.steadyX = true;
+        if (lock.kinds.length) scroll.open.delete(signature);
+        else {
+          if (scroll.open.size >= MAX_OPEN_STATES) scroll.open.clear();
+          scroll.open.add(signature);
+        }
+      }
+      lock.kinds = Array.from(new Set(scroll.kinds.concat(lock.kinds)));
+      return lock;
+    };
+
+    const keepPlace = lock => {
+      if ((lock.top || lock.left) && !root.scrollY && !root.scrollX) root.scrollTo({ top: lock.top, left: lock.left, behavior: 'instant' });
+    };
+
+    const settle = async () => {
+      for (let round = 0; round < SETTLE_ROUNDS; round++) {
+        const next = plan();
+        const css = LF.scrollCss(next.kinds);
+        scroll.kinds = next.kinds;
+        if (css === scroll.css) return;
+        if (scroll.css) core.extra.delete(scroll.css);
+        if (css) core.extra.add(css);
+        scroll.css = css;
+        const synced = core.sync();
+        keepPlace(next);
+        await synced;
+        keepPlace(next);
+      }
+    };
+
+    scroll.check = async () => {
+      if (scroll.busy) {
+        scroll.again = true;
+        return;
+      }
+      scroll.busy = true;
+      try {
+        do {
+          scroll.again = false;
+          await settle();
+        } while (scroll.again);
+      } finally {
+        scroll.busy = false;
+      }
+    };
+
+    scroll.schedule = () => {
+      if (scroll.timer) return;
+      scroll.timer = root.setTimeout(() => {
+        scroll.timer = 0;
+        scroll.check();
+      }, CHECK_MS);
+    };
+
+    const sizes = new ResizeObserver(scroll.schedule);
+    const light = new MutationObserver(() => {
+      if (document.body !== scroll.body) attach();
+      scroll.schedule();
+    });
+    const watch = new MutationObserver(scroll.schedule);
+
+    const attach = () => {
+      light.disconnect();
+      sizes.disconnect();
+      scroll.body = document.body;
+      const options = { attributes: true, childList: true };
+      light.observe(document.documentElement || document, options);
+      if (scroll.body) {
+        light.observe(scroll.body, options);
+        sizes.observe(scroll.body);
+      }
+      scroll.schedule();
+    };
+
+    const onInput = event => {
+      if (!event.isTrusted || (event.type === 'keydown' && SCROLL_KEYS.has(event.key))) return;
+      userDialogShown();
+      scroll.input = root.performance.now();
+      if (!scroll.watchTimer) {
+        watch.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: DIALOG_ATTRIBUTES });
+      }
+      root.clearTimeout(scroll.watchTimer);
+      scroll.watchTimer = root.setTimeout(() => {
+        scroll.watchTimer = 0;
+        watch.disconnect();
+      }, USER_MS);
+    };
+
+    const onMoved = () => {
+      scroll.moved = root.performance.now();
+    };
+
+    const onTry = event => {
+      if (!event.isTrusted || scroll.tryTimer) return;
+      if (event.type === 'keydown' && !SCROLL_KEYS.has(event.key) && event.key !== ' ') return;
+      const at = root.performance.now();
+      scroll.tryTimer = root.setTimeout(() => {
+        scroll.tryTimer = 0;
+        if (scroll.moved < at) scroll.check();
+      }, TRY_MS);
+    };
+
+    const passive = { capture: true, passive: true };
+    for (const type of INPUT_EVENTS) root.addEventListener(type, onInput, passive);
+    for (const type of TRY_EVENTS) root.addEventListener(type, onTry, passive);
+    root.addEventListener('scroll', onMoved, passive);
+    root.addEventListener('resize', scroll.schedule);
+    root.addEventListener('load', scroll.schedule);
+    document.addEventListener('DOMContentLoaded', attach);
+
+    scroll.stop = () => {
+      light.disconnect();
+      sizes.disconnect();
+      watch.disconnect();
+      for (const type of INPUT_EVENTS) root.removeEventListener(type, onInput, passive);
+      for (const type of TRY_EVENTS) root.removeEventListener(type, onTry, passive);
+      root.removeEventListener('scroll', onMoved, passive);
+      root.removeEventListener('resize', scroll.schedule);
+      root.removeEventListener('load', scroll.schedule);
+      document.removeEventListener('DOMContentLoaded', attach);
+      for (const name of ['timer', 'tryTimer', 'watchTimer']) root.clearTimeout(scroll[name]);
+      scroll.check = async () => {};
+      scroll.schedule = () => {};
+    };
+
+    attach();
+  };
+
   const loadSite = raw => LF.prepareCss(LF.normalizeSite(raw));
 
   const checkBackground = async () => {
@@ -165,6 +348,7 @@
     core.ready = true;
     core.resolveReady();
     core.sync();
+    if (isTop) startScroll();
     LF.popups.update(core.site);
     report();
     checkBackground();
@@ -183,6 +367,7 @@
     }
     if (changes[core.key] || changes[LF.SETTINGS_KEY]) {
       core.sync();
+      core.scroll.check();
       LF.popups.update(core.site);
       report();
     }

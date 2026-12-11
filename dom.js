@@ -809,10 +809,74 @@
     return null;
   };
 
-  dom.isScrollLocked = () => {
-    const html = getComputedStyle(document.documentElement);
-    const body = document.body ? getComputedStyle(document.body) : null;
-    const locked = style => style && /hidden|clip/.test(style.overflowY + ' ' + style.overflow);
-    return locked(html) || locked(body);
+  const CUT = /^(hidden|clip)$/;
+  const PAN = /auto|manipulation|pan-y/;
+  const LOCK_PROPS = ['overflow', 'overflow-x', 'overflow-y', 'position', 'height', 'touch-action', 'scrollbar-width'];
+
+  const isTall = element => element.scrollHeight - element.clientHeight > 1;
+  const isWide = element => element.scrollWidth - element.clientWidth > 1;
+  const liftOf = value => Math.max(0, -Number.parseFloat(value) || 0);
+
+  const isPinned = (element, style) =>
+    style.position === 'fixed' &&
+    (element.getBoundingClientRect().height - root.innerHeight > 1 || (CUT.test(style.overflowY) && isTall(element)));
+
+  const hidesBar = element => {
+    const style = getComputedStyle(element, '::-webkit-scrollbar');
+    return style.display === 'none' || style.width === '0px';
   };
+
+  dom.scrollLock = keepX => {
+    const html = document.documentElement;
+    const body = document.body;
+    const lock = { kinds: [], top: 0, left: 0, steadyX: false };
+    if (!html || !body || body.localName !== 'body') return lock;
+    const view = document.scrollingElement || html;
+    const hs = getComputedStyle(html);
+    const bs = getComputedStyle(body);
+    const kinds = lock.kinds;
+    if (isPinned(html, hs)) {
+      kinds.push('htmlFixed');
+      lock.top = liftOf(hs.top);
+      lock.left = liftOf(hs.left);
+    }
+    if (isPinned(body, bs)) {
+      kinds.push('bodyFixed');
+      lock.top = lock.top || liftOf(bs.top);
+      lock.left = lock.left || liftOf(bs.left);
+    }
+    const fromBody = hs.overflowX === 'visible' && hs.overflowY === 'visible';
+    const source = fromBody ? bs : hs;
+    const clipped = !fromBody && CUT.test(bs.overflowY) && isTall(body);
+    const locked = CUT.test(source.overflowY) && (isTall(view) || clipped);
+    if (clipped) kinds.push('bodyClip');
+    if (locked) {
+      kinds.push(fromBody ? 'bodyY' : 'htmlY');
+      const wide = isWide(view) || (clipped && CUT.test(bs.overflowX) && isWide(body));
+      if (wide && !keepX && CUT.test(source.overflowX)) kinds.push(fromBody ? 'bodyX' : 'htmlX');
+    }
+    lock.steadyX = !locked && !clipped && CUT.test(source.overflowX);
+    if (isTall(view) || isWide(view)) {
+      if (hs.scrollbarWidth === 'none') kinds.push('barNone');
+      else if (hs.scrollbarWidth === 'auto' && hs.scrollbarColor === 'auto' && (hidesBar(body) || hidesBar(html))) kinds.push('barStyled');
+    }
+    if (isTall(view) || kinds.length) {
+      if (!PAN.test(hs.touchAction)) kinds.push('htmlTouch');
+      if (!PAN.test(bs.touchAction)) kinds.push('bodyTouch');
+    }
+    return lock;
+  };
+
+  dom.rootSignature = () =>
+    [document.documentElement, document.body]
+      .map(element => {
+        if (!element) return '';
+        const attributes = Array.from(element.attributes, attribute =>
+          attribute.name === 'style' || (attribute.name === 'class' && !element.classList.length) ? '' : attribute.name + '=' + attribute.value
+        );
+        const style = element.style;
+        const inline = style ? LOCK_PROPS.map(prop => style.getPropertyValue(prop) + style.getPropertyPriority(prop)) : [];
+        return attributes.sort().join(' ') + '|' + inline.join(';');
+      })
+      .join('\n');
 })(globalThis);
