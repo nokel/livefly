@@ -594,11 +594,9 @@
 
   const maskText = value => String(value || '').replace(/\s+/g, ' ').trim().replace(/\d+/g, '#').slice(0, 80);
 
-  dom.identityOf = element => {
+  const identityFrame = element => {
     const attr = name => (element.getAttribute(name) || '').trim();
     const link = element.closest('a[href]');
-    const inner = element.querySelector('[data-label]');
-    const text = maskText(shownText(element));
     const landmark = element.closest(LANDMARK_ANY);
     const found = landmark ? LANDMARKS.find(entry => landmark.matches(entry[1])) : null;
     let testid = '';
@@ -610,11 +608,121 @@
       tag: element.localName.slice(0, 40),
       role: attr('role').slice(0, 40),
       href: link ? hrefPath(link).slice(0, 200) : '',
-      name: maskText(attr('aria-label') || attr('data-label') || (inner ? inner.getAttribute('data-label') : '')) || text,
-      text,
+      name: '',
+      text: '',
       testid: testid.slice(0, 80),
       landmark: found ? found[0] : ''
     };
+  };
+
+  const identityWords = (element, frame) => {
+    const attr = name => (element.getAttribute(name) || '').trim();
+    const inner = element.querySelector('[data-label]');
+    frame.text = maskText(shownText(element));
+    frame.name = maskText(attr('aria-label') || attr('data-label') || (inner ? inner.getAttribute('data-label') : '')) || frame.text;
+    return frame;
+  };
+
+  dom.identityOf = element => identityWords(element, identityFrame(element));
+
+  const IDENTITY_WEIGHTS = [['href', 1.5], ['name', 1.5], ['text', 1.5], ['testid', 1.5], ['tag', 1.5], ['role', 0.5], ['landmark', 0.5]];
+  const GROUP_PARTS = 'a[href],button,input,select,textarea,[role="button"],[role="link"],[role="menuitem"],[role="tab"]';
+  const MATCH_LIMIT = 50;
+  const SEARCH_BUDGET_MS = 15;
+
+  dom.IDENTITY_PASS = 0.75;
+  dom.IDENTITY_ATTRIBUTES = ['id', 'class', 'href', 'role', 'aria-label', 'data-label'].concat(TEST_ATTRS);
+
+  const WORDS = new Set(['name', 'text']);
+  const LETTER = /\p{L}/u;
+
+  const extendsWords = (long, short) => short.length >= 3 && long.startsWith(short) && !LETTER.test(long.slice(short.length, short.length + 1));
+
+  const sameWords = (a, b) => a === b || extendsWords(a, b) || extendsWords(b, a);
+
+  const identityScore = (now, idn, isGroup) => {
+    let total = 0;
+    let got = 0;
+    let group = null;
+    for (const [field, weight] of IDENTITY_WEIGHTS) {
+      const want = idn[field];
+      if (!want) continue;
+      const same = WORDS.has(field) ? sameWords(want, now[field]) : want === now[field];
+      if (!same && isGroup && (field === 'text' || (field === 'name' && idn.name === idn.text))) {
+        if (group === null) group = isGroup();
+        if (group) continue;
+      }
+      total += weight;
+      if (same) got += weight;
+    }
+    return total ? got / total : 0;
+  };
+
+  const maskedIdentity = idn => Object.assign({}, idn, { name: maskText(idn.name), text: maskText(idn.text) });
+
+  dom.identityScore = (element, idn, strict) => {
+    if (!element || !idn) return 0;
+    return identityScore(dom.identityOf(element), maskedIdentity(idn), strict ? null : () => element.querySelector(GROUP_PARTS) !== null);
+  };
+
+  const isOpen = element => {
+    if (document.readyState !== 'loading') return false;
+    let last = document.documentElement;
+    while (last && last.lastChild) last = last.lastChild;
+    return Boolean(last) && element.contains(last);
+  };
+
+  dom.ruleVerdict = rule => {
+    const matches = dom.qsa(rule.sel);
+    if (!matches.length) return 'none';
+    let open = false;
+    for (const element of matches.slice(0, MATCH_LIMIT)) {
+      if (dom.identityScore(element, rule.idn, false) >= dom.IDENTITY_PASS) continue;
+      if (!isOpen(element)) return 'wrong';
+      open = true;
+    }
+    return open ? 'open' : 'ok';
+  };
+
+  dom.findByIdentity = wanted => {
+    const found = new Map();
+    const end = root.performance.now() + SEARCH_BUDGET_MS;
+    const tally = new Map(wanted.map(item => [item.id, { idn: maskedIdentity(item.idn), hits: [] }]));
+    const scan = (elements, entries) => {
+      for (const element of elements) {
+        if (root.performance.now() > end) return false;
+        const now = identityFrame(element);
+        let worded = false;
+        for (const entry of entries) {
+          if (entry.hits.length >= 2) continue;
+          if (!worded) {
+            now.name = entry.idn.name;
+            now.text = entry.idn.text;
+            if (identityScore(now, entry.idn, null) < dom.IDENTITY_PASS) continue;
+            identityWords(element, now);
+            worded = true;
+          }
+          if (identityScore(now, entry.idn, null) >= dom.IDENTITY_PASS) entry.hits.push(element);
+        }
+      }
+      return true;
+    };
+    const byTag = new Map();
+    for (const entry of tally.values()) {
+      const tag = entry.idn.tag;
+      byTag.set(tag, (byTag.get(tag) || []).concat(entry));
+    }
+    for (const [tag, entries] of byTag) {
+      if (!scan(document.getElementsByTagName(tag), entries)) return null;
+    }
+    const linked = Array.from(tally.values()).filter(entry => !entry.hits.length && entry.idn.href && entry.idn.tag !== 'a');
+    if (linked.length) {
+      const paths = new Set(linked.map(entry => entry.idn.href));
+      const links = dom.qsa('a[href]').filter(link => paths.has(hrefPath(link)));
+      if (!scan(links, linked)) return null;
+    }
+    for (const [id, entry] of tally) found.set(id, entry.hits.length === 1 ? entry.hits[0] : null);
+    return found;
   };
 
   const LAYER_SKIP = new Set(['script', 'style', 'link', 'meta', 'noscript', 'template', 'base', 'head', 'title', 'br', 'wbr', 'livefly-root']);

@@ -313,6 +313,20 @@
   LF.scrollMode = site => (site && (site.scroll === 'wheel' || site.scroll === 'off') ? site.scroll : 'bar');
 
   const RULE_ANCHORS = ['testid', 'href', 'has-link', 'data-label', 'aria-label', 'has-label', 'id', 'class', 'id-weak', 'position'];
+  const WEAK_ANCHORS = ['class', 'id-weak', 'position'];
+  const RULE_UPDATE_FIELDS = ['sel', 'anchor', 'idn', 'history', 'v'];
+  LF.MAX_HISTORY = 5;
+  LF.STATUS_TEXT = { repaired: 'found again and fixed', stopped: 'hits a different item now', absent: 'not on this page' };
+
+  LF.isWeakAnchor = anchor => WEAK_ANCHORS.includes(anchor);
+
+  LF.isGuarded = rule => Boolean(rule && rule.on !== false && rule.idn && rule.anchor && Object.keys(rule.d || {}).length > 0);
+
+  LF.statusLine = counts =>
+    Object.keys(LF.STATUS_TEXT)
+      .filter(status => counts && counts[status] > 0)
+      .map(status => counts[status] + ' ' + LF.STATUS_TEXT[status])
+      .join(' · ');
   const RULE_LANDMARKS = ['navlike', 'aside', 'main', 'header', 'footer'];
   const IDENTITY_LIMITS = { tag: 40, role: 40, href: 200, name: 80, text: 80, testid: 80 };
 
@@ -352,7 +366,29 @@
     if (RULE_ANCHORS.includes(raw.anchor)) rule.anchor = raw.anchor;
     if (raw.v === 2) rule.v = 2;
     if (raw.row === true) rule.row = true;
+    if (Array.isArray(raw.history)) {
+      const history = raw.history
+        .filter(LF.isSafeSelector)
+        .map(LF.normalizeSelector)
+        .filter((selector, index, all) => selector !== rule.sel && all.indexOf(selector) === index)
+        .slice(0, LF.MAX_HISTORY);
+      if (history.length) rule.history = history;
+    }
     return rule;
+  };
+
+  LF.updateRule = (site, update) => {
+    const at = update && typeof update.id === 'string' ? site.rules.findIndex(rule => rule.id === update.id) : -1;
+    if (at === -1) return false;
+    const changes = update.changes && typeof update.changes === 'object' ? update.changes : {};
+    const raw = Object.assign({}, site.rules[at]);
+    for (const field of RULE_UPDATE_FIELDS) {
+      if (field in changes) raw[field] = changes[field];
+    }
+    const next = normalizeRule(raw);
+    if (!next || JSON.stringify(next) === JSON.stringify(site.rules[at])) return false;
+    site.rules[at] = next;
+    return true;
   };
 
   const normalizePopup = raw => {

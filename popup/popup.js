@@ -144,16 +144,30 @@
     if (host === LF.YT_HOST) renderYouTube();
   };
 
+  const showStatus = async () => {
+    let reply = null;
+    try {
+      reply = await chrome.tabs.sendMessage(tab.id, { t: 'ping' }, { frameId: 0 });
+    } catch {
+      reply = null;
+    }
+    const text = LF.statusLine(reply && reply.guard);
+    $('checks').hidden = !text;
+    $('checks').textContent = text ? 'On this page: ' + text : '';
+  };
+
   const load = async () => {
     const stored = await chrome.storage.local.get(key);
     site = LF.normalizeSite(stored[key]);
     render();
+    showStatus();
   };
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes[key]) return;
     site = LF.normalizeSite(changes[key].newValue);
     render();
+    showStatus();
   });
 
   $('edit').addEventListener('click', async () => {

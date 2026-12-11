@@ -81,6 +81,7 @@ button:disabled { opacity: .5; cursor: default; }
 .switch.choice { justify-content: space-between; }
 
 .summary { margin: 10px 0 4px; color: var(--muted); }
+.checks { margin: 0 0 4px; color: var(--muted); font-size: 12px; }
 
 details { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
 summary { cursor: pointer; font-weight: 600; user-select: none; }

@@ -40,6 +40,9 @@
   core.dispose = () => {
     core.setEventHook(null);
     core.scroll.stop();
+    guardStop();
+    document.removeEventListener('DOMContentLoaded', guardLater);
+    root.removeEventListener('load', guardLater);
     for (const type of GESTURE_EVENTS) root.removeEventListener(type, onGesture, GESTURE_OPTIONS);
     core.editorHook = null;
     const editor = LF.editor;
@@ -59,9 +62,66 @@
     }
   };
 
+  const GUARD_MS = 250;
+  const SEARCH_MS = 1000;
+  const SEARCH_MAX_MS = 10000;
+  const MAX_REPAIRS = 3;
+
+  const guard = (core.guard = {
+    state: new Map(),
+    rules: [],
+    weak: false,
+    watching: false,
+    frame: 0,
+    timer: 0,
+    retry: 0,
+    lost: '',
+    dirty: false,
+    lastFull: -Infinity,
+    wait: SEARCH_MS,
+    searchAfter: 0,
+    looks: { full: 0, weak: 0, fullMs: 0, weakMs: 0, searches: 0, searchMs: 0 }
+  });
+
+  const guardEntry = rule => {
+    const entry = guard.state.get(rule.id);
+    return entry && entry.sel === rule.sel ? entry : null;
+  };
+
+  const isHeld = rule => {
+    if (!LF.isGuarded(rule)) return false;
+    const entry = guardEntry(rule);
+    if (entry && entry.verdict === 'wrong') return true;
+    return LF.isWeakAnchor(rule.anchor) && !(entry && entry.confirmed);
+  };
+
+  const guardedRules = () => {
+    const site = core.renderSite || core.site;
+    if (!isTop || !core.ready || core.paused || site.enabled === false) return [];
+    return site.rules.filter(rule => LF.isGuarded(rule) && (!rule.page || rule.page === location.pathname));
+  };
+
+  guard.status = rule => {
+    const entry = guardEntry(rule);
+    if (!entry || !guard.rules.some(item => item.id === rule.id)) return '';
+    if (entry.verdict === 'wrong') return 'stopped';
+    if (entry.absent) return 'absent';
+    return entry.repaired ? 'repaired' : '';
+  };
+
+  guard.summary = () => {
+    const counts = { repaired: 0, stopped: 0, absent: 0 };
+    for (const rule of guard.rules) {
+      const status = guard.status(rule);
+      if (status) counts[status]++;
+    }
+    return counts;
+  };
+
   const desired = boost => {
     if (core.paused) return [];
-    const site = core.renderSite || core.site;
+    const drawn = core.renderSite || core.site;
+    const site = isTop && drawn.rules.some(isHeld) ? Object.assign({}, drawn, { rules: drawn.rules.filter(rule => !isHeld(rule)) }) : drawn;
     const sheets = LF.compile(site, { top: isTop, path: location.pathname, boost });
     const youtube = isTop && site.enabled !== false ? LF.compileYouTube(core.site.yt) : '';
     if (youtube) sheets.push(youtube);
@@ -128,6 +188,156 @@
     })();
     return running;
   };
+
+  const cover = () => {
+    if (!isAlive()) return;
+    if (desired(false).some(css => !core.applied.includes(css))) setFallback(desired(true).join('\n'));
+  };
+
+  const repair = (rule, made, entry) => {
+    const from = rule.sel;
+    const history = [from]
+      .concat(rule.history || [])
+      .filter((selector, index, all) => selector !== made.sel && all.indexOf(selector) === index)
+      .slice(0, LF.MAX_HISTORY);
+    const changes = { sel: made.sel, anchor: made.anchor, history, v: 2 };
+    Object.assign(rule, changes);
+    guard.state.set(rule.id, { sel: made.sel, verdict: 'ok', confirmed: true, absent: false, repaired: true, repairs: entry.repairs + 1, from, was: entry.verdict });
+    LF.patch(core.host, { updateRule: { id: rule.id, changes } });
+  };
+
+  const mend = lost => {
+    if (core.renderSite || core.editorHook || document.readyState === 'loading') return false;
+    const key = lost.map(rule => rule.id + ' ' + guardEntry(rule).verdict + ' ' + rule.sel).join('\n');
+    const now = root.performance.now();
+    if (key !== guard.lost) {
+      guard.lost = key;
+      guard.wait = SEARCH_MS;
+    } else if (now < guard.searchAfter) {
+      if (!guard.retry) {
+        guard.retry = root.setTimeout(() => {
+          guard.retry = 0;
+          guard.look(true);
+        }, guard.searchAfter - now);
+      }
+      return false;
+    } else {
+      guard.wait = Math.min(guard.wait * 2, SEARCH_MAX_MS);
+    }
+    const open = lost.filter(rule => guardEntry(rule).repairs < MAX_REPAIRS);
+    const found = open.length ? LF.dom.findByIdentity(open.map(rule => ({ id: rule.id, idn: rule.idn }))) : new Map();
+    const spent = root.performance.now() - now;
+    guard.looks.searches++;
+    guard.looks.searchMs += spent;
+    guard.searchAfter = root.performance.now() + guard.wait;
+    let changed = false;
+    for (const rule of lost) {
+      const entry = guardEntry(rule);
+      const target = found ? found.get(rule.id) : null;
+      const taken = target && (core.site.rules.some(other => other !== rule && other.on !== false && LF.dom.matchesSafe(target, other.sel)));
+      const made = target && !taken ? LF.dom.selectorFor(target) : null;
+      if (made && made.unique && made.sel !== rule.sel && LF.isSafeSelector(made.sel)) {
+        repair(rule, made, entry);
+        changed = true;
+      } else if (found && entry.verdict === 'none' && !entry.absent) {
+        entry.absent = true;
+        changed = true;
+      }
+    }
+    return changed;
+  };
+
+  guard.look = full => {
+    const rules = guard.rules;
+    if (!rules.length) return;
+    const started = root.performance.now();
+    if (full) {
+      guard.lastFull = started;
+      guard.dirty = false;
+    }
+    const before = JSON.stringify(guard.summary());
+    const lost = [];
+    let moved = false;
+    for (const rule of rules) {
+      let entry = guard.state.get(rule.id);
+      if (!entry || entry.sel !== rule.sel) {
+        entry = { sel: rule.sel, verdict: '', confirmed: false, absent: false, repaired: Boolean(entry && entry.repaired), repairs: entry ? entry.repairs : 0, from: entry ? entry.from : '', was: entry ? entry.was : '' };
+        guard.state.set(rule.id, entry);
+      }
+      if (full || LF.isWeakAnchor(rule.anchor)) {
+        const was = isHeld(rule);
+        const verdict = LF.dom.ruleVerdict(rule);
+        if (verdict !== 'open') entry.verdict = verdict;
+        if (verdict === 'ok') entry.confirmed = true;
+        if (verdict !== 'none') entry.absent = false;
+        if (isHeld(rule) !== was) moved = true;
+      }
+      if (entry.verdict === 'none' || entry.verdict === 'wrong') lost.push(rule);
+    }
+    const spent = root.performance.now() - started;
+    guard.looks[full ? 'full' : 'weak']++;
+    guard.looks[full ? 'fullMs' : 'weakMs'] += spent;
+    if (lost.length && mend(lost)) moved = true;
+    if (!lost.length) guard.lost = '';
+    if (moved) {
+      cover();
+      core.sync();
+    }
+    if (JSON.stringify(guard.summary()) !== before && core.editorHook && core.editorHook.statusChange) core.editorHook.statusChange();
+  };
+
+  const fullDue = () => root.performance.now() - guard.lastFull >= GUARD_MS;
+
+  const guardObserver = new MutationObserver(() => {
+    guard.dirty = true;
+    if (!guard.frame && (guard.weak || fullDue())) {
+      guard.frame = root.requestAnimationFrame(() => {
+        guard.frame = 0;
+        guard.look(fullDue());
+      });
+    }
+    if (!guard.timer) guard.timer = root.setTimeout(guardTimer, GUARD_MS);
+  });
+
+  const guardTimer = () => {
+    guard.timer = 0;
+    if (!guard.dirty) return;
+    if (fullDue()) guard.look(true);
+    else guard.timer = root.setTimeout(guardTimer, GUARD_MS - (root.performance.now() - guard.lastFull));
+  };
+
+  const guardStop = () => {
+    guardObserver.disconnect();
+    guard.watching = false;
+    root.cancelAnimationFrame(guard.frame);
+    root.clearTimeout(guard.timer);
+    root.clearTimeout(guard.retry);
+    guard.frame = guard.timer = guard.retry = 0;
+  };
+
+  guard.review = () => {
+    guard.rules = guardedRules();
+    guard.weak = guard.rules.some(rule => LF.isWeakAnchor(rule.anchor));
+    const site = core.renderSite || core.site;
+    for (const id of guard.state.keys()) {
+      if (!site.rules.some(rule => rule.id === id)) guard.state.delete(id);
+    }
+    if (!guard.rules.length) {
+      guardStop();
+      return;
+    }
+    if (!guard.watching) {
+      guardObserver.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: LF.dom.IDENTITY_ATTRIBUTES });
+      guard.watching = true;
+    }
+    guard.look(true);
+  };
+
+  const guardLater = () => {
+    if (guard.rules.length) guard.look(true);
+  };
+  document.addEventListener('DOMContentLoaded', guardLater);
+  root.addEventListener('load', guardLater);
 
   const eventListener = event => {
     const hook = core.eventHook;
@@ -375,6 +585,7 @@
     core.paused = Boolean(data[LF.SETTINGS_KEY] && data[LF.SETTINGS_KEY].paused);
     core.ready = true;
     core.resolveReady();
+    guard.review();
     core.sync();
     if (isTop) startScroll();
     LF.popups.update(core.site);
@@ -394,6 +605,7 @@
       if (core.editorHook && core.editorHook.externalChange) core.editorHook.externalChange(core.site);
     }
     if (changes[core.key] || changes[LF.SETTINGS_KEY]) {
+      guard.review();
       core.sync();
       core.scroll.check();
       LF.popups.update(core.site);
@@ -414,7 +626,17 @@
           enabled: core.site.enabled,
           paused: core.paused,
           rules: core.site.rules.length,
-          popups: core.site.popups.length
+          popups: core.site.popups.length,
+          guard: guard.summary()
+        });
+        return false;
+      case 'guard:report':
+        respond({
+          looks: guard.looks,
+          rules: guard.rules.map(rule => {
+            const entry = guardEntry(rule) || {};
+            return { id: rule.id, sel: rule.sel, anchor: rule.anchor, status: guard.status(rule), verdict: entry.verdict || '', held: isHeld(rule), from: entry.from || '', was: entry.was || '' };
+          })
         });
         return false;
       case 'editor:toggle':
@@ -443,6 +665,8 @@
   const onNavigate = () => {
     if (location.pathname === lastPath) return;
     lastPath = location.pathname;
+    guard.lost = '';
+    guard.review();
     core.sync();
   };
   if (root.navigation && root.navigation.addEventListener) {

@@ -82,6 +82,9 @@ const applyPatch = async (host, patch) => {
     }
   }
   if (patch.removePopup) site.popups = site.popups.filter(popup => popup.id !== patch.removePopup);
+  if (patch.updateRule && !LF.updateRule(site, patch.updateRule) && Object.keys(patch).length === 1) {
+    return { ok: true, rev: site.rev, same: true };
+  }
   if (patch.yt) {
     const result = LF.ytApply(site.yt, patch.yt, Date.now());
     if (result.full) return { ok: false, full: result.full };

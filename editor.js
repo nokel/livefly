@@ -142,6 +142,9 @@
     .lrow.off .lname { opacity: .45; text-decoration: line-through; }
     .lrow .lname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px; }
     .lrow .btn { height: 22px; padding: 0 4px; }
+    .lstatus { margin: -2px 0 3px 32px; font-size: 11px; color: #9aa0ae; }
+    .lstatus.repaired { color: #7fd69a; }
+    .lstatus.stopped { color: #ff8d98; }
     .lhead { display: flex; gap: 4px; align-items: center; margin: 0 0 6px; }
     .lhead input { flex: 1; }
     .tree { margin: 4px 0 0; }
@@ -325,6 +328,7 @@
     const site = S.compare ? Object.assign({}, S.site, { enabled: false }) : S.site;
     LF.prepareCss(site);
     core.renderSite = site;
+    core.guard.review();
     return core.sync();
   };
 
@@ -1120,6 +1124,8 @@
           }
         }, icon('trash')));
       ui.layerList.append(row);
+      const status = core.guard.status(rule);
+      if (status) ui.layerList.append(h('div', { class: 'lstatus ' + status, text: LF.STATUS_TEXT[status], title: status === 'repaired' && rule.history ? 'Before: ' + rule.history[0] : '' }));
     }
   };
 
@@ -2726,7 +2732,7 @@
     root.addEventListener('resize', onResize);
     const wasDisabled = core.site.enabled === false;
     S.site.enabled = true;
-    core.editorHook = { externalChange, recordEnded };
+    core.editorHook = { externalChange, recordEnded, statusChange: refreshUI };
     core.setEventHook(onWindowEvent);
     refreshMatches();
     showTab('props');
@@ -2757,6 +2763,7 @@
     const finalSite = Object.assign(deepCopy(S.site), { rules: deepCopy(prunedRules()) });
     core.site = LF.prepareCss(LF.normalizeSite(finalSite));
     core.renderSite = null;
+    core.guard.review();
     core.sync();
   }
 
