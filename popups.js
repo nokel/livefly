@@ -384,8 +384,11 @@
       label,
       added: Date.now()
     };
-    LF.patch(LF.core.host, { addPopup: rule });
-    LF.send({ t: 'record:finished', result: { name: rule.name, closed: hide.length, host: LF.core.host } });
+    LF.patch(LF.core.host, { addPopup: rule }).then(async reply => {
+      if (reply.ok) return LF.send({ t: 'record:finished', result: { name: rule.name, closed: hide.length, host: LF.core.host } });
+      await LF.send({ t: 'record:cancel' });
+      popups.notice(LF.saveError(reply));
+    });
   };
 
   popups.arm = options => {

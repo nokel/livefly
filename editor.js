@@ -166,6 +166,7 @@
     .toast { top: 58px; left: 50%; transform: translateX(-50%); padding: 7px 14px; border-radius: 8px; background: #1b6fd1; color: #fff; display: none; max-width: 460px; }
     .toast.show { display: block; }
     .toast.warn { background: #b4352f; }
+    .toast.unsaved { top: 100px; }
     .status, .toast, .pass-note { pointer-events: none; }
     input[type=range] { flex: 1; min-width: 0; }
     .note { margin: 6px 0; color: #9aa0ae; font-size: 11px; }
@@ -188,6 +189,7 @@
     ytOwn: [],
     lastRev: '',
     dirty: false,
+    saving: null,
     saveTimer: 0,
     compare: false,
     outlines: true,
@@ -348,13 +350,16 @@
     await new Promise(resolve => root.requestAnimationFrame(() => root.requestAnimationFrame(resolve)));
   };
 
+  const UNSAVED = 'livefly could not save your last changes. They stay until this page is reloaded. To try again, press Ctrl+S in the editor.';
+
   const flushSave = async () => {
     root.clearTimeout(S.saveTimer);
     S.saveTimer = 0;
-    if (!S.dirty) return;
+    while (S.saving) await S.saving;
+    if (!S.dirty) return '';
     S.dirty = false;
     LF.prepareCss(S.site);
-    const response = await LF.patch(core.host, {
+    S.saving = LF.patch(core.host, {
       set: {
         rules: prunedRules(),
         names: S.site.names,
@@ -364,7 +369,19 @@
         forceImportant: S.site.forceImportant
       }
     });
-    if (response && response.rev) S.lastRev = response.rev;
+    const response = await S.saving;
+    S.saving = null;
+    if (response.ok) S.lastRev = response.rev;
+    else S.dirty = true;
+    const error = response.ok ? '' : LF.FULL_TEXT[response.full] || UNSAVED;
+    ui.unsaved.textContent = error;
+    ui.unsaved.classList.toggle('show', Boolean(error));
+    return error;
+  };
+
+  const patchSite = async patch => {
+    const reply = await LF.patch(core.host, patch);
+    if (!reply.ok) toast(LF.saveError(reply), true);
   };
 
   const scheduleSave = () => {
@@ -1273,7 +1290,7 @@
     ui.popupList = h('div');
     ui.popupsBox = h('input', {
       type: 'checkbox',
-      onchange: () => LF.patch(core.host, { set: { popupsEnabled: ui.popupsBox.checked } })
+      onchange: () => patchSite({ set: { popupsEnabled: ui.popupsBox.checked } })
     });
     return h('div', null,
       h('div', { class: 'note', text: 'Open the popup you want gone, press Remember state, then click its close or dismiss button exactly as you normally would. livefly replays that click automatically whenever the popup shows up again.' }),
@@ -1293,7 +1310,7 @@
     for (const popup of S.site.popups) {
       const strategy = h('select', {
         title: 'What to do when this popup appears',
-        onchange: () => LF.patch(core.host, { updatePopup: { id: popup.id, changes: { strategy: strategy.value } } })
+        onchange: () => patchSite({ updatePopup: { id: popup.id, changes: { strategy: strategy.value } } })
       },
         h('option', { value: 'click', text: 'Click close' }),
         h('option', { value: 'hide', text: 'Hide it' }));
@@ -1301,7 +1318,7 @@
       ui.popupList.append(h('div', { class: 'lrow' },
         h('input', {
           type: 'checkbox', checked: popup.on !== false,
-          onchange: event => LF.patch(core.host, { updatePopup: { id: popup.id, changes: { on: event.target.checked } } })
+          onchange: event => patchSite({ updatePopup: { id: popup.id, changes: { on: event.target.checked } } })
         }),
         h('span', {
           class: 'lname',
@@ -1309,7 +1326,7 @@
           text: popup.name || popup.close
         }),
         strategy,
-        button({ class: 'btn small icon danger', title: 'Forget this popup', onclick: () => LF.patch(core.host, { removePopup: popup.id }) }, icon('trash'))));
+        button({ class: 'btn small icon danger', title: 'Forget this popup', onclick: () => patchSite({ removePopup: popup.id }) }, icon('trash'))));
     }
   };
 
@@ -2733,8 +2750,9 @@
     ui.panel = h('div', { class: 'ui panel' }, head, tabs, ui.body, ...zones);
     ui.status = h('div', { class: 'ui status' });
     ui.toast = h('div', { class: 'ui toast' });
+    ui.unsaved = h('div', { class: 'ui toast warn unsaved' });
     ui.passNote = h('div', { class: 'ui pass-note', text: 'Recording: close the popup now. Press Esc to cancel.' });
-    shadow.append(ui.layer, ui.status, ui.toolbar, ui.panel, ui.toast, ui.passNote);
+    shadow.append(ui.layer, ui.status, ui.toolbar, ui.panel, ui.toast, ui.unsaved, ui.passNote);
   };
 
   const flushOnLeave = () => {
@@ -2784,8 +2802,9 @@
     showTab('props');
     renderPage();
     S.raf = root.requestAnimationFrame(frame);
+    if (S.dirty) scheduleSave();
     if (wasDisabled) {
-      LF.patch(core.host, { set: { enabled: true } });
+      patchSite({ set: { enabled: true } });
       toast('Edits were paused for this site. They are on again.');
     } else if (core.paused) {
       toast('livefly is paused in its options page, so edits will not show until you resume it', true);
@@ -2805,7 +2824,8 @@
     core.editorHook = null;
     ui.host.remove();
     S.compare = false;
-    await flushSave();
+    const error = await flushSave();
+    if (error) LF.popups.notice(error);
     const finalSite = Object.assign(deepCopy(core.site), deepCopy({
       enabled: S.site.enabled,
       rules: prunedRules(),

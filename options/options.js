@@ -15,6 +15,12 @@
     return td;
   };
 
+  const save = async (host, patch) => {
+    const reply = await LF.patch(host, patch);
+    say(LF.saveError(reply), true);
+    if (!reply.ok) render();
+  };
+
   const render = async () => {
     const sites = (await LF.backup.readSites()).filter(entry => LF.hasContent(entry.site) || entry.site.enabled === false);
     $('count').textContent = String(sites.length);
@@ -36,7 +42,7 @@
       toggle.type = 'checkbox';
       toggle.checked = site.enabled;
       toggle.title = 'Apply edits on this site';
-      toggle.addEventListener('change', () => LF.patch(host, { set: { enabled: toggle.checked } }));
+      toggle.addEventListener('change', () => save(host, { set: { enabled: toggle.checked } }));
       toggleCell.append(toggle);
       const actionCell = document.createElement('td');
       actionCell.className = 'act';
@@ -46,7 +52,7 @@
       remove.textContent = 'Delete';
       remove.addEventListener('click', async () => {
         if (!confirm('Delete every edit for ' + host + '?')) return;
-        await LF.patch(host, { reset: true });
+        await save(host, { reset: true });
       });
       actionCell.append(remove);
       row.append(

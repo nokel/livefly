@@ -55,6 +55,15 @@
     node.append(button);
   };
 
+  const save = async patch => {
+    const reply = await LF.patch(host, patch);
+    if (!reply.ok) {
+      say(LF.saveError(reply), true);
+      render();
+    }
+    return reply;
+  };
+
   const removals = count => (count === 1 ? '1 old removal' : count + ' old removals');
 
   const renderOld = () => {
@@ -92,7 +101,7 @@
       toggle.type = 'checkbox';
       toggle.checked = popup.on !== false;
       toggle.addEventListener('change', () =>
-        LF.patch(host, { updatePopup: { id: popup.id, changes: { on: toggle.checked } } }));
+        save({ updatePopup: { id: popup.id, changes: { on: toggle.checked } } }));
       const name = document.createElement('span');
       name.className = 'name';
       name.textContent = popup.name || popup.close;
@@ -106,12 +115,12 @@
       }
       strategy.value = popup.strategy;
       strategy.addEventListener('change', () =>
-        LF.patch(host, { updatePopup: { id: popup.id, changes: { strategy: strategy.value } } }));
+        save({ updatePopup: { id: popup.id, changes: { strategy: strategy.value } } }));
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = '×';
       remove.title = 'Forget this popup';
-      remove.addEventListener('click', () => LF.patch(host, { removePopup: popup.id }));
+      remove.addEventListener('click', () => save({ removePopup: popup.id }));
       item.append(toggle, name, strategy, remove);
       list.append(item);
     }
@@ -147,7 +156,7 @@
       remove.type = 'button';
       remove.textContent = '×';
       remove.title = 'Show it again';
-      remove.addEventListener('click', () => LF.patch(host, { yt: { remove: [{ kind, id: entry.id }] } }));
+      remove.addEventListener('click', () => save({ yt: { remove: [{ kind, id: entry.id }] } }));
       item.append(label, name, remove);
       list.append(item);
     }
@@ -162,6 +171,7 @@
     const parts = [];
     parts.push(edited + ' edited element' + (edited === 1 ? '' : 's'));
     parts.push(site.popups.length + ' remembered popup' + (site.popups.length === 1 ? '' : 's'));
+    if (site.kept) parts.push(site.kept.length + ' kept but not used (this livefly version cannot read ' + (site.kept.length === 1 ? 'it' : 'them') + ')');
     if (host === LF.YT_HOST) parts.push(LF.ytCount(site) + ' hidden on YouTube');
     $('summary').textContent = parts.join(' · ');
     if (document.activeElement !== $('css')) $('css').value = site.css;
@@ -210,19 +220,18 @@
 
   $('deadDelete').addEventListener('click', async () => {
     const ids = LF.dom.auditRules(site.rules).dead.map(rule => rule.id);
-    const reply = await LF.patch(host, { removeRules: ids });
-    const removed = (reply && reply.removed) || [];
+    const reply = await save({ removeRules: ids });
+    const removed = reply.removed || [];
     if (!removed.length) return;
     say('Deleted ' + removals(removed.length) + '.', false, {
       label: 'Undo',
       run: async () => {
-        await LF.patch(host, { restoreRules: removed });
-        say(removed.length === 1 ? 'The old removal is back.' : 'The ' + removals(removed.length) + ' are back.');
+        if ((await save({ restoreRules: removed })).ok) say(removed.length === 1 ? 'The old removal is back.' : 'The ' + removals(removed.length) + ' are back.');
       }
     });
   });
 
-  $('fragileClose').addEventListener('click', () => LF.patch(host, { set: { fragileClosed: true } }));
+  $('fragileClose').addEventListener('click', () => save({ set: { fragileClosed: true } }));
 
   $('remember').addEventListener('click', async () => {
     const response = await LF.send({ t: 'record:begin', tabId: tab.id });
@@ -230,17 +239,18 @@
     else say('Could not start recording on this page. Reload the page and try again.', true);
   });
 
-  $('enabled').addEventListener('change', () => LF.patch(host, { set: { enabled: $('enabled').checked } }));
-  $('popupsOn').addEventListener('change', () => LF.patch(host, { set: { popupsEnabled: $('popupsOn').checked } }));
-  $('scroll').addEventListener('change', () => LF.patch(host, { set: { scroll: $('scroll').value } }));
+  $('enabled').addEventListener('change', () => save({ set: { enabled: $('enabled').checked } }));
+  $('popupsOn').addEventListener('change', () => save({ set: { popupsEnabled: $('popupsOn').checked } }));
+  $('scroll').addEventListener('change', () => save({ set: { scroll: $('scroll').value } }));
 
   let cssTimer = 0;
   const saveCss = async () => {
     const css = $('css').value;
     const force = $('force').checked;
     const cssC = force ? LF.importantify(css) : css;
-    await LF.patch(host, { set: { css, cssC, cssSrc: css, forceImportant: force } });
-    $('cssStatus').textContent = 'Saved';
+    const reply = await LF.patch(host, { set: { css, cssC, cssSrc: css, forceImportant: force } });
+    $('cssStatus').textContent = reply.ok ? 'Saved' : 'Not saved';
+    if (!reply.ok) say(LF.saveError(reply), true);
   };
 
   $('css').addEventListener('input', () => {
@@ -253,8 +263,7 @@
 
   $('reset').addEventListener('click', async () => {
     if (!confirm('Remove every edit, custom CSS rule and remembered popup for ' + host + '?')) return;
-    await LF.patch(host, { reset: true });
-    say('This site has been reset.');
+    if ((await save({ reset: true })).ok) say('This site has been reset.');
   });
 
   $('options').addEventListener('click', () => chrome.runtime.openOptionsPage());

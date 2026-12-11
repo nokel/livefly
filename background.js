@@ -55,6 +55,16 @@ const applyPatch = async (host, patch) => {
   }
   const site = LF.normalizeSite(stored[key]);
   const set = patch.set || {};
+  const next = {};
+  for (const list of ['rules', 'popups', 'names']) {
+    if (Array.isArray(set[list])) next[list] = LF.normalizeSite({ [list]: set[list] })[list];
+  }
+  const full = [['rules', LF.MAX_RULES], ['popups', LF.MAX_POPUPS], ['names', LF.MAX_NAMES]].find(([list, limit]) => next[list] && LF.overLimit(next[list], site[list], limit));
+  if (full) return { ok: false, full: full[0] };
+  if (typeof set.css === 'string' && LF.overLimit(set.css, site.css, LF.MAX_CSS)) return { ok: false, full: 'css' };
+  const incoming = patch.addPopup ? LF.normalizeSite({ popups: [patch.addPopup] }).popups[0] : null;
+  const others = incoming ? site.popups.filter(popup => popup.close !== incoming.close) : [];
+  if (incoming && LF.overLimit(others.concat(incoming), site.popups, LF.MAX_POPUPS)) return { ok: false, full: 'popups' };
   for (const field of ['enabled', 'popupsEnabled', 'forceImportant', 'css', 'cssC', 'cssSrc']) {
     if (field in set) site[field] = set[field];
   }
@@ -63,17 +73,12 @@ const applyPatch = async (host, patch) => {
     else site.scroll = set.scroll;
   }
   if (set.fragileClosed === true) site.fragileClosed = true;
-  if (Array.isArray(set.rules)) site.rules = LF.normalizeSite({ rules: set.rules }).rules;
+  if (next.rules) site.rules = next.rules;
   const removed = Array.isArray(patch.removeRules) ? LF.removeRules(site, patch.removeRules) : null;
   if (Array.isArray(patch.restoreRules)) LF.restoreRules(site, patch.restoreRules);
-  if (Array.isArray(set.popups)) site.popups = LF.normalizeSite({ popups: set.popups }).popups;
-  if (Array.isArray(set.names)) site.names = LF.normalizeSite({ names: set.names }).names;
-  if (patch.addPopup) {
-    const incoming = LF.normalizeSite({ popups: [patch.addPopup] }).popups[0];
-    if (incoming) {
-      site.popups = site.popups.filter(popup => popup.close !== incoming.close).concat(incoming).slice(-LF.MAX_POPUPS);
-    }
-  }
+  if (next.popups) site.popups = next.popups;
+  if (next.names) site.names = next.names;
+  if (incoming) site.popups = others.concat(incoming);
   if (patch.updatePopup) {
     const target = site.popups.find(popup => popup.id === patch.updatePopup.id);
     if (target) {

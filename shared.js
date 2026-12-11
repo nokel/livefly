@@ -7,6 +7,7 @@
   LF.MAX_RULES = 500;
   LF.MAX_POPUPS = 50;
   LF.MAX_NAMES = 1000;
+  LF.MAX_CSS = 500000;
   LF.BOOST_ID = 'lf-boost';
   LF.BUILD = '1.4.0';
   LF.YT_HOST = 'youtube.com';
@@ -47,12 +48,10 @@
     let start = 0;
     for (let i = 0; i < text.length; i++) {
       const c = text[i];
-      if (quote) {
-        if (c === '\\') i++;
-        else if (c === quote) quote = '';
-        continue;
-      }
-      if (c === '"' || c === "'") quote = c;
+      if (c === '\\') i++;
+      else if (quote) {
+        if (c === quote) quote = '';
+      } else if (c === '"' || c === "'") quote = c;
       else if (c === '(' || c === '[') depth++;
       else if (c === ')' || c === ']') depth = Math.max(0, depth - 1);
       else if (c === separator && depth === 0) {
@@ -70,12 +69,10 @@
     let quote = '';
     for (let i = 0; i < text.length; i++) {
       const c = text[i];
-      if (quote) {
-        if (c === '\\') i++;
-        else if (c === quote) quote = '';
-        continue;
-      }
-      if (c === '"' || c === "'") quote = c;
+      if (c === '\\') i++;
+      else if (quote) {
+        if (c === quote) quote = '';
+      } else if (c === '"' || c === "'") quote = c;
       else if (c === '(' || c === '[') stack.push(c);
       else if (c === ')' || c === ']') {
         if (stack.pop() !== pairs[c]) return false;
@@ -104,13 +101,63 @@
     prop.length <= 80 &&
     /^(--[A-Za-z0-9_-]+|[a-z][a-z0-9-]*)$/i.test(prop);
 
-  LF.normalizeSelector = selector => String(selector || '').replace(/\s+/g, ' ').trim();
+  const CSS_SPACE = /[ \t\n\r\f]/;
+  const CSS_NEWLINE = /[\n\r\f]/;
+  const CSS_HEX = /^[0-9a-fA-F]{1,6}/;
+  const FUNCTION_NAME = /:([A-Za-z-]+)$/;
+
+  const readSelector = selector => {
+    const source = String(selector || '');
+    let text = '';
+    let safe = true;
+    let quote = '';
+    let gap = false;
+    let lead = '';
+    for (let i = 0; i < source.length; i++) {
+      const c = source[i];
+      if (quote) {
+        text += c;
+        if (c === '\\') text += source[++i] || '';
+        else if (CSS_NEWLINE.test(c)) safe = false;
+        else if (c === quote) quote = '';
+        continue;
+      }
+      if (CSS_SPACE.test(c)) {
+        gap = true;
+        continue;
+      }
+      text += lead + (gap && text ? ' ' : '');
+      lead = '';
+      gap = false;
+      if (c === '\\') {
+        const hex = CSS_HEX.exec(source.slice(i + 1, i + 7));
+        const next = source[i + 1];
+        if (next === undefined || CSS_NEWLINE.test(next)) safe = false;
+        text += c + (hex ? hex[0] : next || '');
+        i += hex ? hex[0].length : 1;
+        if (hex && CSS_SPACE.test(source[i + 1] || '')) {
+          lead = ' ';
+          i++;
+        }
+        continue;
+      }
+      if (c === '"' || c === "'") quote = c;
+      else if ('{};@<'.includes(c) || (c === '/' && source[i + 1] === '*') || (c === '*' && source[i + 1] === '/')) safe = false;
+      else if (c === '(') {
+        const name = FUNCTION_NAME.exec(text);
+        if (!name || name[1].toLowerCase() === 'url') safe = false;
+      }
+      text += c;
+    }
+    return { text, safe: safe && !quote };
+  };
+
+  LF.normalizeSelector = selector => readSelector(selector).text;
 
   LF.isSafeSelector = selector => {
     if (typeof selector !== 'string') return false;
-    const text = LF.normalizeSelector(selector);
-    if (!text || text.length > 2000) return false;
-    if (/[{};@<]|\/\*|\*\//.test(text)) return false;
+    const { text, safe } = readSelector(selector);
+    if (!safe || !text || text.length > 2000) return false;
     if (!LF.isBalanced(text)) return false;
     return LF.splitTopLevel(text, ',').every(part => part.trim().length > 0);
   };
@@ -210,7 +257,7 @@
       if (!rule || rule.on === false) continue;
       if (rule.page && rule.page !== path) continue;
       if (!LF.isSafeSelector(rule.sel)) continue;
-      const selectors = LF.splitTopLevel(LF.normalizeSelector(rule.sel), ',').map(s => s.trim()).filter(Boolean);
+      const selectors = LF.splitTopLevel(LF.normalizeSelector(rule.sel), ',').map(s => s.trimStart());
       const rootish = selectors.some(LF.isRootSelector);
       const body = declarationsFor(rule.d, rootish);
       if (!body) continue;
@@ -320,6 +367,7 @@
   const RULE_ANCHORS = ['testid', 'href', 'has-link', 'data-label', 'aria-label', 'has-label', 'id', 'class', 'id-weak', 'position'];
   const WEAK_ANCHORS = ['class', 'id-weak', 'position'];
   const RULE_UPDATE_FIELDS = ['sel', 'anchor', 'idn', 'history', 'v'];
+  const RULE_FIELDS = ['id', 'name', 'sel', 'on', 'locked', 'page', 'd', 'created', 'idn', 'anchor', 'v', 'row', 'history'];
   LF.MAX_HISTORY = 5;
   LF.STATUS_TEXT = { repaired: 'found again and fixed', stopped: 'hits a different item now', absent: 'not on this page' };
   LF.DEAD_TEXT = 'does not work any more';
@@ -369,7 +417,7 @@
         if (LF.isSafeProp(prop) && LF.isSafeValue(clean)) declarations[prop] = clean;
       }
     }
-    const rule = {
+    const rule = Object.assign(Object.fromEntries(Object.entries(raw).filter(([field]) => !RULE_FIELDS.includes(field))), {
       id: typeof raw.id === 'string' && raw.id ? raw.id : LF.uid('r'),
       name: typeof raw.name === 'string' ? raw.name.slice(0, 120) : '',
       sel: LF.normalizeSelector(raw.sel),
@@ -378,7 +426,7 @@
       page: typeof raw.page === 'string' ? raw.page.slice(0, 500) : '',
       d: declarations,
       created: Number(raw.created) || 0
-    };
+    });
     const idn = normalizeIdentity(raw.idn);
     if (idn) rule.idn = idn;
     if (RULE_ANCHORS.includes(raw.anchor)) rule.anchor = raw.anchor;
@@ -426,7 +474,6 @@
       .sort((a, b) => a.at - b.at);
     let restored = 0;
     for (const entry of list) {
-      if (site.rules.length >= LF.MAX_RULES) break;
       if (site.rules.some(rule => rule.id === entry.rule.id)) continue;
       site.rules.splice(Math.min(entry.at, site.rules.length), 0, entry.rule);
       restored++;
@@ -552,18 +599,22 @@
     site.enabled = raw.enabled !== false;
     site.popupsEnabled = raw.popupsEnabled !== false;
     site.forceImportant = raw.forceImportant !== false;
-    site.css = typeof raw.css === 'string' ? raw.css.slice(0, 500000) : '';
-    site.cssC = typeof raw.cssC === 'string' ? raw.cssC.slice(0, 600000) : '';
-    site.cssSrc = typeof raw.cssSrc === 'string' ? raw.cssSrc.slice(0, 500000) : '';
+    site.css = typeof raw.css === 'string' ? raw.css : '';
+    site.cssC = typeof raw.cssC === 'string' ? raw.cssC : '';
+    site.cssSrc = typeof raw.cssSrc === 'string' ? raw.cssSrc : '';
     site.rev = typeof raw.rev === 'string' ? raw.rev : '';
     site.updated = Number(raw.updated) || 0;
     if (LF.scrollMode(raw) !== 'bar') site.scroll = raw.scroll;
     if (raw.fragileClosed === true) site.fragileClosed = true;
-    if (Array.isArray(raw.rules)) {
-      site.rules = raw.rules.map(normalizeRule).filter(Boolean).slice(0, LF.MAX_RULES);
+    const kept = [];
+    for (const item of [].concat(Array.isArray(raw.rules) ? raw.rules : [], Array.isArray(raw.kept) ? raw.kept : [])) {
+      const rule = normalizeRule(item);
+      if (rule) site.rules.push(rule);
+      else if (item && typeof item === 'object') kept.push(item);
     }
+    if (kept.length) site.kept = kept;
     if (Array.isArray(raw.popups)) {
-      site.popups = raw.popups.map(normalizePopup).filter(Boolean).slice(0, LF.MAX_POPUPS);
+      site.popups = raw.popups.map(normalizePopup).filter(Boolean);
     }
     if (Array.isArray(raw.names)) {
       const seen = new Set();
@@ -573,8 +624,7 @@
           if (!item || seen.has(item.sel)) return false;
           seen.add(item.sel);
           return true;
-        })
-        .slice(0, LF.MAX_NAMES);
+        });
     }
     return site;
   };
@@ -630,6 +680,7 @@
       site.css.trim().length > 0 ||
       site.popups.length > 0 ||
       (site.names || []).length > 0 ||
+      (site.kept || []).length > 0 ||
       LF.ytCount(site) > 0 ||
       LF.scrollMode(site) !== 'bar');
 
@@ -695,6 +746,19 @@
     return site;
   };
 
+  LF.FULL_TEXT = {
+    rules: 'This site has ' + LF.MAX_RULES + ' edited elements. livefly keeps no more on one site, so your last changes are not saved. Reset some elements first.',
+    names: 'This site has ' + LF.MAX_NAMES + ' layer names. livefly keeps no more on one site, so your last changes are not saved. Remove some names first.',
+    popups: 'This site has ' + LF.MAX_POPUPS + ' remembered popups. livefly keeps no more on one site, so this one is not remembered. Forget one in the livefly toolbar popup first.',
+    css: 'The custom CSS of one site can have ' + LF.MAX_CSS + ' characters at most. Your last changes are not saved. Make the CSS shorter.'
+  };
+
+  LF.saveError = reply => (reply && reply.ok ? '' : (reply && LF.FULL_TEXT[reply.full]) || 'livefly could not save this change. Try again.');
+
+  LF.overLimit = (next, now, limit) => next.length > Math.max(limit, now.length);
+
+  const PATCH_WAITS = [0, 200, 600, 1200];
+
   LF.send = message =>
     new Promise(resolve => {
       try {
@@ -707,5 +771,13 @@
       }
     });
 
-  LF.patch = (host, patch) => LF.send({ t: 'patch', host, patch });
+  LF.patch = async (host, patch) => {
+    let reply;
+    for (const wait of PATCH_WAITS) {
+      if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+      reply = await LF.send({ t: 'patch', host, patch });
+      if (reply && (reply.ok || reply.full)) return reply;
+    }
+    return Object.assign({}, reply, { ok: false });
+  };
 })(typeof self !== 'undefined' ? self : globalThis);
