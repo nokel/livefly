@@ -68,7 +68,7 @@ After you change livefly's files, reload the extension on the browser's extensio
 On www.youtube.com, livefly makes YouTube's own hide choices last. YouTube uses "Not interested" and "Don't recommend channel" only as hints for its recommendations. Thus the same video or channel can come back after a refresh. livefly keeps its own list and hides these items on every visit.
 
 - **Not interested** or **Hide** in the menu of a tile: livefly saves the video id. The video does not show again in the Home feed, in the Subscriptions feed or in the sidebar of a watch page.
-- **Don't recommend channel**: livefly saves the channel id and the video id. No video of that channel shows again in these places. This includes a video that the channel made together with another channel. For a video of two channels, livefly saves the first channel.
+- **Don't recommend channel**: livefly saves the channel id and the video id. No video of that channel shows again in these places, except its Shorts (see Limitations). This includes a video that the channel made together with another channel. For a video of two channels, livefly saves the first channel.
 - **Hide in the editor** (`H` on a selected tile): livefly saves the video id, not a CSS rule. `Ctrl+Z` takes it back. A click on a tile selects the whole tile.
 - When a tile is hidden, the next video moves into its place, so the rows of the Home and Subscriptions grid stay full. While the list is empty, livefly does not change YouTube's grid.
 - On YouTube, the toolbar popup shows **Hidden on YouTube** with each saved video and channel. The `×` button shows the item again.
@@ -114,6 +114,8 @@ The design follows what uBlock Origin does for cosmetic filtering. The sources i
 - YouTube: search results and channel pages are not filtered. livefly covers only www.youtube.com, not m.youtube.com or music.youtube.com.
 - YouTube: a Shorts shelf or a video shelf has a fixed set of tiles. When a tile in a shelf is hidden, the shelf becomes one tile shorter.
 - YouTube: the list holds at most 5000 videos and 2000 channels. A Mix or a playlist is not hidden by the id of its first video.
+- YouTube: "Not interested" on a podcast, a Mix or a playlist saves nothing, because these tiles have no video id of their own.
+- YouTube: Shorts tiles have no channel id. A channel hide does not hide the Shorts of that channel. Hide a Short by itself.
 - YouTube: if YouTube changes its tile data, the channel hide and the menu detection can stop working until a livefly update fixes them. Video hides then continue through the tile link.
 
 ## Permissions
