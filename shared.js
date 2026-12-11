@@ -459,6 +459,8 @@
     channel: { list: 'channels', pattern: LF.YT_CHANNEL, limit: LF.MAX_YT_CHANNELS }
   };
 
+  LF.YT_CHOICES = ['shorts', 'boxes'];
+
   const ytName = value =>
     typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) : '';
 
@@ -477,6 +479,7 @@
     const yt = { videos: [], channels: [] };
     if (!raw || typeof raw !== 'object') return yt;
     for (const kind of Object.values(YT_KINDS)) yt[kind.list] = ytEntries(raw[kind.list], kind.pattern);
+    for (const choice of LF.YT_CHOICES) if (raw[choice] === true) yt[choice] = true;
     return yt;
   };
 
@@ -485,9 +488,11 @@
     for (const item of Array.isArray(op && op.remove) ? op.remove : []) {
       const kind = item && YT_KINDS[item.kind];
       if (kind) yt[kind.list] = yt[kind.list].filter(entry => entry.id !== item.id);
+      else if (item && LF.YT_CHOICES.includes(item.kind)) delete yt[item.kind];
     }
     for (const item of Array.isArray(op && op.add) ? op.add : []) {
       const kind = item && YT_KINDS[item.kind];
+      if (item && LF.YT_CHOICES.includes(item.kind)) yt[item.kind] = true;
       if (!kind || typeof item.id !== 'string' || !kind.pattern.test(item.id)) continue;
       const list = yt[kind.list];
       if (list.some(entry => entry.id === item.id)) continue;
@@ -501,15 +506,21 @@
   const YT_GRID = YT_FEEDS + ' ytd-rich-grid-renderer';
   const YT_TILE = (LF.YT_TILE = YT_FEEDS + ' ytd-rich-item-renderer,ytd-watch-next-secondary-results-renderer yt-lockup-view-model');
   const YT_GRID_SIZES = 12;
+  LF.YT_SHELF = 'ytd-rich-section-renderer,grid-shelf-view-model,ytd-reel-shelf-renderer';
+  LF.YT_BOXES = 'ytd-browse[page-subtype="home"] ytd-rich-grid-renderer > #contents > ytd-rich-section-renderer';
+  LF.YT_SHORTS = 'ytd-rich-section-renderer:has(> #content > ytd-rich-shelf-renderer[is-shorts]),grid-shelf-view-model:has(ytm-shorts-lockup-view-model),ytd-reel-shelf-renderer';
 
   LF.compileYouTube = raw => {
     const yt = LF.normalizeYt(raw);
-    if (!yt.videos.length && !yt.channels.length) return '';
+    if (!LF.ytCount({ yt })) return '';
     const marks = yt.videos
       .flatMap(entry => ['[data-lf-v="' + entry.id + '"]', '[data-lf-l="' + entry.id + '"]'])
-      .concat(yt.channels.map(entry => '[data-lf-c~="' + entry.id + '"]'));
-    const out = [':is(' + YT_TILE + '):is(' + marks.join(',') + '){display:none !important}'];
+      .concat(yt.channels.map(entry => '[data-lf-c~="' + entry.id + '"]'), '[data-lf-d]');
+    const out = [':is(' + YT_TILE + ',lf-probe):is(' + marks.join(',') + '){display:none !important}'];
     out.push(':is(ytd-rich-section-renderer,ytd-rich-shelf-renderer)[data-lf-e]{display:none !important}');
+    if (yt.shorts) out.push(':is(' + LF.YT_SHORTS + '){display:none !important}');
+    if (yt.boxes) out.push(LF.YT_BOXES + '{display:none !important}');
+    out.push(':root{--lf-yt:1}');
     for (let count = 1; count <= YT_GRID_SIZES; count++) {
       out.push(YT_GRID + '[elements-per-row="' + count + '"] > #contents{display:grid !important;grid-template-columns:repeat(' + count + ',minmax(0,1fr)) !important;grid-auto-flow:row dense !important}');
     }
@@ -518,7 +529,7 @@
     return out.join('\n');
   };
 
-  LF.ytCount = site => (site && site.yt ? site.yt.videos.length + site.yt.channels.length : 0);
+  LF.ytCount = site => (site && site.yt ? site.yt.videos.length + site.yt.channels.length + LF.YT_CHOICES.filter(choice => site.yt[choice]).length : 0);
 
   LF.normalizeSite = raw => {
     const site = LF.emptySite();

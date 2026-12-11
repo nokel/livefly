@@ -318,12 +318,16 @@
     if (add.length || remove.length) LF.youtube.apply({ add, remove });
   };
 
-  const hideVideo = video => {
+  const hideOnYouTube = entry => {
     pushUndo();
-    S.ytOwn = S.ytOwn.concat(video);
+    S.ytOwn = S.ytOwn.concat(entry);
     deselect();
-    LF.youtube.apply({ add: [video] });
-    toast('The video is hidden. It stays hidden after a reload. The next video takes its place.');
+    LF.youtube.apply({ add: [entry] });
+    toast({
+      shorts: 'All Shorts shelves on YouTube are hidden, on each page and after a reload. Ctrl+Z shows them again.',
+      boxes: 'All boxes between the video rows on Home (Breaking news and others) are hidden, also after a reload. Ctrl+Z shows them again.',
+      video: 'The video is hidden. It stays hidden after a reload. The next video takes its place.'
+    }[entry.kind]);
   };
 
   const renderPage = () => {
@@ -578,8 +582,8 @@
   const toggleHide = () => {
     if (!S.selEl && !currentRule()) return;
     const shown = visibilityMode(currentRule()) === 'show';
-    const video = shown && LF.youtube ? LF.youtube.videoOf(S.selEl) : null;
-    if (video) hideVideo(video);
+    const entry = shown && LF.youtube ? LF.youtube.entryOf(S.selEl) : null;
+    if (entry) hideOnYouTube(entry);
     else setVisibility(shown ? 'hide' : 'show');
   };
 
@@ -1603,6 +1607,7 @@
     ',:is(nav,[role="navigation"],[role="menu"],[role="menubar"]) > :is(a,button)' +
     (LF.youtube ? ',' + LF.YT_TILE : '');
   const PICK_CLICKABLE = 'a[href],button,[role="link"],[role="button"],[role="menuitem"],[role="tab"],[role="option"]';
+  const YT_SHELF_TILE = 'ytd-rich-item-renderer,yt-lockup-view-model,ytm-shorts-lockup-view-model,ytm-shorts-lockup-view-model-v2';
   const PANEL_DEPTH = 12;
   const CLICKABLE_DEPTH = 6;
   const PANEL_MAX_AREA = 0.5;
@@ -1630,6 +1635,8 @@
     Math.abs(a.right - b.right) <= SAME_BOX && Math.abs(a.bottom - b.bottom) <= SAME_BOX;
 
   const pickRoot = raw => {
+    const shelf = LF.youtube ? raw.closest(LF.YT_SHELF) : null;
+    if (shelf && !shelf.contains(raw.closest(YT_SHELF_TILE))) return shelf;
     let found = closestWithin(raw, PANEL_ROOT, PANEL_DEPTH);
     if (found && !found.element.matches(PANEL_ROW) && found.element.parentElement) {
       const row = closestWithin(found.element.parentElement, PANEL_ROW, PANEL_DEPTH - found.depth - 1);
@@ -2770,7 +2777,15 @@
     ui.host.remove();
     S.compare = false;
     await flushSave();
-    const finalSite = Object.assign(deepCopy(S.site), { rules: deepCopy(prunedRules()) });
+    const finalSite = Object.assign(deepCopy(core.site), deepCopy({
+      enabled: S.site.enabled,
+      rules: prunedRules(),
+      names: S.site.names,
+      css: S.site.css,
+      cssC: S.site.cssC,
+      cssSrc: S.site.cssSrc,
+      forceImportant: S.site.forceImportant
+    }));
     core.site = LF.prepareCss(LF.normalizeSite(finalSite));
     core.renderSite = null;
     core.guard.review();

@@ -41,8 +41,11 @@
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
   for (const tile of document.querySelectorAll(LF.YT_TILE)) markLink(tile);
 
-  const videoOf = element => {
-    if (!element || element.nodeType !== 1 || !LF.dom.matchesSafe(element, LF.YT_TILE)) return null;
+  const entryOf = element => {
+    if (!element || element.nodeType !== 1) return null;
+    if (LF.dom.matchesSafe(element, LF.YT_SHORTS)) return { kind: 'shorts', id: '' };
+    if (LF.dom.matchesSafe(element, LF.YT_BOXES)) return { kind: 'boxes', id: '' };
+    if (!LF.dom.matchesSafe(element, LF.YT_TILE)) return null;
     const mark = element.getAttribute('data-lf-v') || '';
     const id = LF.YT_VIDEO.test(mark) ? mark : linkedVideo(element);
     if (!id) return null;
@@ -57,6 +60,7 @@
     if (!live) return;
     const off = core.paused || core.site.enabled === false;
     const now = new Set(off ? [] : core.site.yt.videos.concat(core.site.yt.channels).map(entry => entry.id));
+    if (!off) for (const choice of LF.YT_CHOICES) if (core.site.yt[choice]) now.add(choice);
     const back = [...told].some(id => !now.has(id));
     if (!back && now.size === told.size) return;
     told = now;
@@ -107,7 +111,7 @@
 
   LF.youtube = {
     build: LF.BUILD,
-    videoOf,
+    entryOf,
     apply,
     dispose: () => {
       live = false;

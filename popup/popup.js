@@ -117,18 +117,20 @@
     }
   };
 
+  const CHOICE_NAMES = { shorts: 'All Shorts', boxes: 'All boxes on Home (Breaking news and others)' };
+
   const renderYouTube = () => {
     const list = $('ytList');
     list.textContent = '';
     $('ytCount').textContent = String(LF.ytCount(site));
-    const entries = site.yt.channels
-      .map(entry => ({ kind: 'channel', entry }))
-      .concat(site.yt.videos.map(entry => ({ kind: 'video', entry })))
-      .sort((a, b) => b.entry.at - a.entry.at);
+    const entries = LF.YT_CHOICES.filter(choice => site.yt[choice])
+      .map(choice => ({ kind: choice, entry: { id: '', name: CHOICE_NAMES[choice], at: Infinity } }))
+      .concat(site.yt.channels.map(entry => ({ kind: 'channel', entry })), site.yt.videos.map(entry => ({ kind: 'video', entry })))
+      .sort((a, b) => (b.entry.at === a.entry.at ? 0 : b.entry.at - a.entry.at));
     if (!entries.length) {
       const empty = document.createElement('li');
       empty.className = 'empty';
-      empty.textContent = 'None yet. Choose "Not interested" or "Don\'t recommend channel" in the menu of a video, or hide a video in the editor.';
+      empty.textContent = 'None yet. Choose "Not interested" or "Don\'t recommend channel" in the menu of a video, or hide a video or a shelf in the editor.';
       list.append(empty);
       return;
     }
@@ -136,11 +138,11 @@
       const item = document.createElement('li');
       const label = document.createElement('span');
       label.className = 'kind';
-      label.textContent = kind === 'channel' ? 'Channel' : 'Video';
+      label.textContent = { channel: 'Channel', video: 'Video' }[kind] || 'Shelves';
       const name = document.createElement('span');
       name.className = 'name';
       name.textContent = entry.name || entry.id;
-      name.title = entry.id;
+      if (entry.id) name.title = entry.id;
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = '×';

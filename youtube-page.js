@@ -16,6 +16,14 @@
   const MENUS = ['metadata.lockupMetadataViewModel.menuButton.buttonViewModel.onTap.innertubeCommand', 'menuOnTap.innertubeCommand'];
   const LIST = 'showSheetCommand.panelLoadingStrategy.inlineContent.sheetViewModel.content.listViewModel.listItems';
   const OPEN_MS = 120000;
+  const HOME_GRID = 'ytd-browse[page-subtype="home"] ytd-rich-grid-renderer';
+  const GRID_TILES = ':scope > #contents > ytd-rich-item-renderer';
+  const LOADER = ':scope > #contents > ytd-continuation-item-renderer';
+  const FEED_DATA = /var ytInitialData = (\{.*?\});<\/script>/s;
+  const FEED = 'contents.twoColumnBrowseResultsRenderer.tabs.0.tabRenderer.content.richGridRenderer.contents';
+  const REFILL_GAP_MS = 3000;
+  const REFILL_TRIES = 3;
+  const NEAR_END = 1.5;
   const SCAN_LIMIT = 3000;
 
   const get = (object, path) =>
@@ -92,6 +100,8 @@
 
   const fill = shelf => {
     if (broken.has(shelf)) return;
+    const box = shelf.closest(SHELF_BOX) || shelf;
+    if (!box.hasAttribute('data-lf-e') && getComputedStyle(box).display === 'none') return;
     try {
       const data = shelf.data;
       if (!data || typeof data !== 'object' || !Array.isArray(data.contents)) return;
@@ -106,7 +116,7 @@
       hidden.delete('');
       const leaving = state.all.filter(entry => !state.out.has(entry) && hidden.has(entryVideo(entry)));
       const left = state.all.length - state.out.size;
-      (shelf.closest(SHELF_BOX) || shelf).toggleAttribute('data-lf-e', leaving.length > 0 && leaving.length === left);
+      box.toggleAttribute('data-lf-e', leaving.length > 0 && leaving.length === left);
       if (!leaving.length || leaving.length === left) return;
       for (const entry of leaving) state.out.add(entry);
       draw(shelf, state);
@@ -127,6 +137,87 @@
     }
   };
 
+  const refilled = new WeakSet();
+  const refill = { busy: false, at: 0, empty: 0 };
+
+  const feedEnded = grid => {
+    const contents = grid.data && grid.data.contents;
+    if (!Array.isArray(contents) || grid.querySelector(LOADER)) return false;
+    const last = contents[contents.length - 1];
+    return !(last && last.continuationItemRenderer) && contents.some(entryVideo);
+  };
+
+  const endedHome = () => {
+    if (location.pathname !== '/' || document.hidden) return null;
+    const grid = document.querySelector(HOME_GRID);
+    if (!grid || broken.has(grid) || !feedEnded(grid)) return null;
+    if (getComputedStyle(document.documentElement).getPropertyValue('--lf-yt').trim() !== '1') return null;
+    return grid.getClientRects().length ? grid : null;
+  };
+
+  const dedupe = grid => {
+    const seen = new Set();
+    for (const tile of grid.querySelectorAll(GRID_TILES)) {
+      const video = tile.getAttribute('data-lf-v');
+      tile.toggleAttribute('data-lf-d', Boolean(video) && seen.has(video));
+      if (video) seen.add(video);
+    }
+  };
+
+  const addEntries = (grid, fresh) => {
+    const contents = grid.data.contents;
+    const have = new Set(contents.map(entryVideo));
+    for (const tile of grid.querySelectorAll(GRID_TILES)) have.add(tile.getAttribute('data-lf-v') || '');
+    const probe = document.documentElement.appendChild(document.createElement('lf-probe'));
+    const add = [];
+    for (const entry of fresh) {
+      const video = entryVideo(entry);
+      if (!video || have.has(video)) continue;
+      have.add(video);
+      probe.setAttribute('data-lf-v', video);
+      probe.setAttribute('data-lf-c', channelsOf(lockupIn(entry.richItemRenderer || entry)).join(' '));
+      if (getComputedStyle(probe).display !== 'none') add.push(entry);
+    }
+    probe.remove();
+    const more = fresh.filter(entry => entry && entry.continuationItemRenderer).slice(0, 1);
+    if (!add.length && !more.length) return 0;
+    const next = contents.concat(add, more);
+    refilled.add(grid);
+    grid.data = Object.assign({}, grid.data, { contents: next });
+    if (!grid.data || !Array.isArray(grid.data.contents) || grid.data.contents.length !== next.length) broken.add(grid);
+    dedupe(grid);
+    return add.length;
+  };
+
+  const refillNow = async grid => {
+    const data = grid.data;
+    let added = 0;
+    refill.busy = true;
+    try {
+      const response = await fetch('/', { cache: 'no-store' });
+      const found = response.ok ? FEED_DATA.exec(await response.text()) : null;
+      const fresh = found ? get(JSON.parse(found[1]), FEED) : null;
+      if (Array.isArray(fresh) && alive() && endedHome() === grid && grid.data === data) added = addEntries(grid, fresh);
+    } catch {
+      added = 0;
+    }
+    refill.busy = false;
+    refill.at = Date.now();
+    refill.empty = added ? 0 : refill.empty + 1;
+    if (refill.empty < REFILL_TRIES) setTimeout(refillSoon, REFILL_GAP_MS + 50);
+  };
+
+  const refillSoon = () => {
+    if (!alive() || refill.busy || refill.empty >= REFILL_TRIES || Date.now() - refill.at < REFILL_GAP_MS) return;
+    const grid = endedHome();
+    if (grid && grid.querySelector(':scope > #contents').getBoundingClientRect().bottom <= innerHeight * (1 + NEAR_END)) refillNow(grid);
+  };
+
+  const onNavigate = () => {
+    refill.empty = 0;
+    refillSoon();
+  };
+
   const pending = new Set();
   const collect = node => {
     if (node.nodeType !== 1) return;
@@ -141,15 +232,22 @@
       return;
     }
     const changed = new Set();
+    const grids = new Set();
     for (const record of records) {
       if (record.type === 'attributes') collect(record.target);
       else for (const node of record.addedNodes) collect(node);
       const shelf = record.target.nodeType === 1 && record.target.closest(SHELF);
       if (shelf) changed.add(shelf);
+      grids.add(record.target.parentElement);
     }
-    for (const tile of pending) mark(tile);
+    for (const tile of pending) {
+      mark(tile);
+      grids.add(tile.parentElement && tile.parentElement.parentElement);
+    }
     pending.clear();
     for (const shelf of changed) fill(shelf);
+    for (const grid of grids) if (refilled.has(grid)) dedupe(grid);
+    refillSoon();
   });
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'data-lf-l'] });
   for (const tile of document.querySelectorAll(TILE)) mark(tile);
@@ -161,6 +259,7 @@
       if (event.detail === 'back') restore(shelf);
       fill(shelf);
     }
+    refillSoon();
   };
 
   const choiceFor = (lockup, text) => {
@@ -207,4 +306,7 @@
 
   document.addEventListener('click', onClick, true);
   document.addEventListener(LIST_EVENT, onList);
+  document.addEventListener('yt-navigate-finish', onNavigate);
+  document.addEventListener('visibilitychange', refillSoon);
+  window.addEventListener('scroll', refillSoon, { passive: true });
 })();
