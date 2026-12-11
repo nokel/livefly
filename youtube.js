@@ -6,6 +6,7 @@
   if (LF.youtube && LF.youtube.dispose) LF.youtube.dispose();
 
   const EVENT = 'livefly-youtube';
+  const LIST_EVENT = 'livefly-youtube-list';
   const LINK = /^\/(?:watch\?v=([A-Za-z0-9_-]{11})(?![^#]*[?&]list=)(?:&|$)|shorts\/([A-Za-z0-9_-]{11})$)/;
 
   const linkedVideo = tile => {
@@ -49,6 +50,23 @@
     return { kind: 'video', id, name: title ? title.getAttribute('title') : '' };
   };
 
+  let live = true;
+  let told = new Set();
+  const tell = async () => {
+    await core.sync();
+    if (!live) return;
+    const off = core.paused || core.site.enabled === false;
+    const now = new Set(off ? [] : core.site.yt.videos.concat(core.site.yt.channels).map(entry => entry.id));
+    const back = [...told].some(id => !now.has(id));
+    if (!back && now.size === told.size) return;
+    told = now;
+    document.dispatchEvent(new CustomEvent(LIST_EVENT, { detail: back ? 'back' : '' }));
+  };
+
+  const onStored = (changes, area) => {
+    if (live && area === 'local' && (changes[core.key] || changes[LF.SETTINGS_KEY])) tell();
+  };
+
   const apply = async op => {
     const before = core.site.yt;
     const result = LF.ytApply(before, op, Date.now());
@@ -58,7 +76,7 @@
     }
     if (JSON.stringify(result.yt) === JSON.stringify(before)) return true;
     core.site.yt = result.yt;
-    core.sync();
+    tell();
     const reply = await LF.patch(core.host, { yt: op });
     if (reply && reply.ok) return true;
     LF.popups.notice('livefly could not save this YouTube change. A reload of the page undoes it.');
@@ -84,12 +102,15 @@
   };
 
   document.addEventListener(EVENT, onChoice);
+  chrome.storage.onChanged.addListener(onStored);
+  core.readyPromise.then(tell);
 
   LF.youtube = {
     build: LF.BUILD,
     videoOf,
     apply,
     dispose: () => {
+      live = false;
       document.removeEventListener(EVENT, onChoice);
       observer.disconnect();
     }

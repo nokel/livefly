@@ -70,12 +70,12 @@ On www.youtube.com, livefly makes YouTube's own hide choices last. YouTube uses 
 - **Not interested** or **Hide** in the menu of a tile: livefly saves the video id. The video does not show again in the Home feed, in the Subscriptions feed or in the sidebar of a watch page.
 - **Don't recommend channel**: livefly saves the channel id and the video id. No video of that channel shows again in these places, except its Shorts (see Limitations). This includes a video that the channel made together with another channel. For a video of two channels, livefly saves the first channel.
 - **Hide in the editor** (`H` on a selected tile): livefly saves the video id, not a CSS rule. `Ctrl+Z` takes it back. A click on a tile selects the whole tile.
-- When a tile is hidden, the next video moves into its place, so the rows of the Home and Subscriptions grid stay full. While the list is empty, livefly does not change YouTube's grid.
+- When a tile is hidden, the next video moves into its place, so the rows of the Home and Subscriptions grid stay full. A shelf (Shorts, Breaking news) shows its next entry in the free place. While the list is empty, livefly does not change YouTube's grid.
 - On YouTube, the toolbar popup shows **Hidden on YouTube** with each saved video and channel. The `×` button shows the item again.
 
 How it works:
 
-- `youtube-page.js` runs in the script world of the page, because only there can it read YouTube's tile data. It only reads. It does not change YouTube's data or requests, and it does not click for you. It puts the video id (`data-lf-v`) and the channel ids (`data-lf-c`) on each tile. When you click an item in a tile menu, it finds that item in the tile data by its text and reads its icon name. Thus the menu works in every language.
+- `youtube-page.js` runs in the script world of the page, because only there can it read YouTube's tile data. It does not change YouTube's requests, and it does not click for you. It changes YouTube's data in one place only: when a tile in a shelf (Shorts, Breaking news) is hidden, it takes that entry out of the shelf's list in the page, so that YouTube draws the next entry in the row. It puts the entry back when you show the video again. It does not get your list: it sees only that a tile on the page is hidden, which each page script can see. It puts the video id (`data-lf-v`) and the channel ids (`data-lf-c`) on each tile. When you click an item in a tile menu, it finds that item in the tile data by its text and reads its icon name. Thus the menu works in every language.
 - `youtube.js` puts the video id of the tile link (`data-lf-l`) on each tile. Video hides thus continue to work if YouTube changes its tile data. It also checks each id and saves the list through the service worker.
 - A user-origin stylesheet hides each tile that has a saved id. livefly matches items by video id and channel id, never by their position.
 
@@ -112,7 +112,7 @@ The design follows what uBlock Origin does for cosmetic filtering. The sources i
 - Sites are keyed by hostname without `www.`. `example.com` and `www.example.com` share edits; `shop.example.com` has its own.
 - YouTube: livefly cannot take back YouTube's own feedback. YouTube keeps it in My Activity.
 - YouTube: search results and channel pages are not filtered. livefly covers only www.youtube.com, not m.youtube.com or music.youtube.com.
-- YouTube: a Shorts shelf or a video shelf has a fixed set of tiles. When a tile in a shelf is hidden, the shelf becomes one tile shorter.
+- YouTube: a Shorts shelf or a video shelf draws only one row of its entries (for example 5 of 9). When a tile in a shelf is hidden, livefly takes its entry out of the data of that shelf in the page, and YouTube draws the next entry. When fewer entries are left than a row holds, the row is shorter. When no entry is left, the whole shelf is hidden. If YouTube changes how a shelf holds its data, the shelf becomes one tile shorter instead.
 - YouTube: the list holds at most 5000 videos and 2000 channels. A Mix or a playlist is not hidden by the id of its first video.
 - YouTube: "Not interested" on a podcast, a Mix or a playlist saves nothing, because these tiles have no video id of their own.
 - YouTube: Shorts tiles have no channel id. A channel hide does not hide the Shorts of that channel. Hide a Short by itself.

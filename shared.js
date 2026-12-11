@@ -509,6 +509,7 @@
       .flatMap(entry => ['[data-lf-v="' + entry.id + '"]', '[data-lf-l="' + entry.id + '"]'])
       .concat(yt.channels.map(entry => '[data-lf-c~="' + entry.id + '"]'));
     const out = [':is(' + YT_TILE + '):is(' + marks.join(',') + '){display:none !important}'];
+    out.push(':is(ytd-rich-section-renderer,ytd-rich-shelf-renderer)[data-lf-e]{display:none !important}');
     for (let count = 1; count <= YT_GRID_SIZES; count++) {
       out.push(YT_GRID + '[elements-per-row="' + count + '"] > #contents{display:grid !important;grid-template-columns:repeat(' + count + ',minmax(0,1fr)) !important;grid-auto-flow:row dense !important}');
     }
