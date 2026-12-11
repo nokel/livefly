@@ -17,6 +17,8 @@
   LF.YT_CHANNEL = /^UC[A-Za-z0-9_-]{22}$/;
   LF.YT_MIX = /^RD[A-Za-z0-9_-]{1,62}$/;
   LF.YT_LIST = /^(?!RD)[A-Za-z0-9_-]{2,64}$/;
+  LF.YT_PLAYLIST = /^(?:PL|UU|UL|FL|LL|WL|OLAK5uy_)/;
+  LF.ytListName = id => (LF.YT_CHANNEL.test(id) ? 'Channel tile' : LF.YT_PLAYLIST.test(id) ? 'Playlist' : 'Item');
 
   LF.siteKey = hostname => String(hostname || '').toLowerCase().replace(/^www\./, '');
   LF.storageKey = host => LF.SITE_PREFIX + host;

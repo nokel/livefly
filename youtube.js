@@ -10,7 +10,10 @@
   const LINK = /^\/(?:watch\?v=([A-Za-z0-9_-]{11})(?![^#]*[?&]list=)(?:&|$)|shorts\/([A-Za-z0-9_-]{11})$)/;
   const LIST_LINK = /^\/(?:watch|playlist)\?(?:[^#]*&)?list=([A-Za-z0-9_-]{2,64})(?:[&#]|$)/;
 
+  const isAd = tile => Boolean(tile.querySelector('ytd-ad-slot-renderer'));
+
   const linked = (tile, pattern) => {
+    if (isAd(tile)) return '';
     for (const link of tile.querySelectorAll('a[href]')) {
       const found = pattern.exec(link.getAttribute('href'));
       if (found) return found[1] || found[2];
@@ -23,7 +26,7 @@
 
   const markLink = tile => {
     const marks = [['data-lf-l', linkedVideo(tile)], ['data-lf-q', linkedList(tile)]];
-    if (!marks.some(([, id]) => id)) return;
+    if (!marks.some(([, id]) => id) && !isAd(tile)) return;
     for (const [name, id] of marks) {
       if (!id) tile.removeAttribute(name);
       else if (tile.getAttribute(name) !== id) tile.setAttribute(name, id);
@@ -92,7 +95,7 @@
   const FULL = {
     videos: LF.MAX_YT_VIDEOS + ' hidden videos',
     channels: LF.MAX_YT_CHANNELS + ' hidden channels',
-    lists: LF.MAX_YT_LISTS + ' hidden playlists'
+    lists: LF.MAX_YT_LISTS + ' hidden playlists and other tiles'
   };
 
   const apply = async op => {

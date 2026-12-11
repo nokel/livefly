@@ -13,7 +13,7 @@
   const VIDEO = /^[A-Za-z0-9_-]{11}$/;
   const CHANNEL = /^UC[A-Za-z0-9_-]{22}$/;
   const LIST_ID = /^[A-Za-z0-9_-]{2,64}$/;
-  const LIST_TYPES = ['LOCKUP_CONTENT_TYPE_PLAYLIST', 'LOCKUP_CONTENT_TYPE_PODCAST'];
+  const VIDEO_TYPE = 'LOCKUP_CONTENT_TYPE_VIDEO';
   const KINDS = { NOT_INTERESTED: 'video', HIDE: 'video', REMOVE: 'channel' };
   const MENUS = ['metadata.lockupMetadataViewModel.menuButton.buttonViewModel.onTap.innertubeCommand', 'menuOnTap.innertubeCommand'];
   const LIST = 'showSheetCommand.panelLoadingStrategy.inlineContent.sheetViewModel.content.listViewModel.listItems';
@@ -43,18 +43,21 @@
 
   const lockupIn = data => {
     if (!data || typeof data !== 'object') return null;
-    if (data.content && typeof data.content === 'object') return data.content.lockupViewModel || data.content.shortsLockupViewModel || null;
+    if (data.content && typeof data.content === 'object') return data.content.lockupViewModel || data.content.shortsLockupViewModel || (data.content.adSlotRenderer ? {} : null);
     return data.contentId || data.onTap ? data : null;
   };
 
   const lockupOf = element => lockupIn(dataOf(element));
 
   const videoOf = lockup => {
-    const id = lockup.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO' ? lockup.contentId : get(lockup, 'onTap.innertubeCommand.reelWatchEndpoint.videoId');
+    const id = lockup.contentType === VIDEO_TYPE ? lockup.contentId : get(lockup, 'onTap.innertubeCommand.reelWatchEndpoint.videoId');
     return typeof id === 'string' && VIDEO.test(id) ? id : '';
   };
 
-  const listOf = lockup => (LIST_TYPES.includes(lockup.contentType) && typeof lockup.contentId === 'string' && LIST_ID.test(lockup.contentId) ? lockup.contentId : '');
+  const listOf = lockup => {
+    const other = typeof lockup.contentType === 'string' && lockup.contentType !== VIDEO_TYPE && !videoOf(lockup);
+    return other && typeof lockup.contentId === 'string' && LIST_ID.test(lockup.contentId) ? lockup.contentId : '';
+  };
 
   const itemIn = lockup => videoOf(lockup) || listOf(lockup);
 

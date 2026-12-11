@@ -138,7 +138,7 @@
       const item = document.createElement('li');
       const label = document.createElement('span');
       label.className = 'kind';
-      label.textContent = { channel: 'Channel', video: 'Video', playlist: 'Playlist', mixes: 'Mixes' }[kind] || 'Shelves';
+      label.textContent = { channel: 'Channel', video: 'Video', playlist: LF.ytListName(entry.id), mixes: 'Mixes' }[kind] || 'Shelves';
       const name = document.createElement('span');
       name.className = 'name';
       name.textContent = entry.name || entry.id;
