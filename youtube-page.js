@@ -19,6 +19,7 @@
   const HOME_GRID = 'ytd-browse[page-subtype="home"] ytd-rich-grid-renderer';
   const GRID_TILES = ':scope > #contents > ytd-rich-item-renderer';
   const LOADER = ':scope > #contents > ytd-continuation-item-renderer';
+  const CHIPS = 'ytd-feed-filter-chip-bar-renderer #chips > yt-chip-cloud-chip-renderer';
   const FEED_DATA = /var ytInitialData = (\{.*?\});<\/script>/s;
   const FEED = 'contents.twoColumnBrowseResultsRenderer.tabs.0.tabRenderer.content.richGridRenderer.contents';
   const REFILL_GAP_MS = 3000;
@@ -147,20 +148,31 @@
     return !(last && last.continuationItemRenderer) && contents.some(entryVideo);
   };
 
+  const mainFeed = grid => {
+    const chips = [...grid.closest('ytd-browse').querySelectorAll(CHIPS)];
+    return !chips.length || chips.some(chip => chip.hasAttribute('selected') && Boolean(chip.data) && chip.data.isSelected === true);
+  };
+
   const endedHome = () => {
     if (location.pathname !== '/' || document.hidden) return null;
     const grid = document.querySelector(HOME_GRID);
-    if (!grid || broken.has(grid) || !feedEnded(grid)) return null;
+    if (!grid || broken.has(grid) || !feedEnded(grid) || !mainFeed(grid)) return null;
     if (getComputedStyle(document.documentElement).getPropertyValue('--lf-yt').trim() !== '1') return null;
     return grid.getClientRects().length ? grid : null;
+  };
+
+  const itemOf = tile => {
+    const lockup = lockupOf(tile);
+    const id = lockup && (videoOf(lockup) || lockup.contentId);
+    return typeof id === 'string' ? id : '';
   };
 
   const dedupe = grid => {
     const seen = new Set();
     for (const tile of grid.querySelectorAll(GRID_TILES)) {
-      const video = tile.getAttribute('data-lf-v');
-      tile.toggleAttribute('data-lf-d', Boolean(video) && seen.has(video));
-      if (video) seen.add(video);
+      const item = itemOf(tile);
+      tile.toggleAttribute('data-lf-d', Boolean(item) && seen.has(item));
+      if (item) seen.add(item);
     }
   };
 

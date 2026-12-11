@@ -320,6 +320,11 @@
 
   const hideOnYouTube = entry => {
     pushUndo();
+    const rule = currentRule();
+    if (rule && !rule.locked && rule.d.display === 'none') {
+      delete rule.d.display;
+      afterChange();
+    }
     S.ytOwn = S.ytOwn.concat(entry);
     deselect();
     LF.youtube.apply({ add: [entry] });
@@ -559,12 +564,22 @@
     return 'show';
   };
 
+  const seenOnYouTube = () => {
+    const entry = LF.youtube && !S.compare ? LF.youtube.entryOf(S.selEl) : null;
+    return entry && getComputedStyle(S.selEl).display !== 'none' ? entry : null;
+  };
+
   const setVisibility = mode => {
     if (mode !== 'show' && S.selEl && (S.selEl === document.documentElement || S.selEl === document.body)) {
       toast('Hiding the whole page is not allowed', true);
       return;
     }
     const picked = S.selEl;
+    const entry = mode === 'hide' ? seenOnYouTube() : null;
+    if (entry) {
+      hideOnYouTube(entry);
+      return;
+    }
     const row = mode === 'hide' && picked ? dom.filledRow(picked) : null;
     if (row) select(row);
     const made = row && !currentRule();
@@ -584,7 +599,7 @@
     const shown = visibilityMode(currentRule()) === 'show';
     const entry = shown && LF.youtube ? LF.youtube.entryOf(S.selEl) : null;
     if (entry) hideOnYouTube(entry);
-    else setVisibility(shown ? 'hide' : 'show');
+    else setVisibility(shown || seenOnYouTube() ? 'hide' : 'show');
   };
 
   const undo = () => {
