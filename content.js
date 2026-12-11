@@ -194,13 +194,14 @@
     if (desired(false).some(css => !core.applied.includes(css))) setFallback(desired(true).join('\n'));
   };
 
-  const repair = (rule, made, entry) => {
+  const repair = (rule, made, entry, target) => {
     const from = rule.sel;
     const history = [from]
       .concat(rule.history || [])
       .filter((selector, index, all) => selector !== made.sel && all.indexOf(selector) === index)
       .slice(0, LF.MAX_HISTORY);
     const changes = { sel: made.sel, anchor: made.anchor, history, v: 2 };
+    if (target.localName !== rule.idn.tag) changes.idn = Object.assign({}, rule.idn, { tag: target.localName });
     Object.assign(rule, changes);
     guard.state.set(rule.id, { sel: made.sel, verdict: 'ok', confirmed: true, absent: false, repaired: true, repairs: entry.repairs + 1, from, was: entry.verdict });
     LF.patch(core.host, { updateRule: { id: rule.id, changes } });
@@ -237,7 +238,7 @@
       const taken = target && (core.site.rules.some(other => other !== rule && other.on !== false && LF.dom.matchesSafe(target, other.sel)));
       const made = target && !taken ? LF.dom.selectorFor(target) : null;
       if (made && made.unique && made.sel !== rule.sel && LF.isSafeSelector(made.sel)) {
-        repair(rule, made, entry);
+        repair(rule, made, entry, target);
         changed = true;
       } else if (found && entry.verdict === 'none' && !entry.absent) {
         entry.absent = true;

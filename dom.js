@@ -623,7 +623,50 @@
     return frame;
   };
 
-  dom.identityOf = element => identityWords(element, identityFrame(element));
+  const identityNow = element => identityWords(element, identityFrame(element));
+
+  const HEADING = 'h1,h2,h3,h4,h5,h6,[role="heading"]';
+  const LINK_SET = 5;
+  const LINK_SCAN = 200;
+
+  const headingOf = element => {
+    const heading = element.querySelector(HEADING);
+    return heading ? maskText(shownText(heading)) : '';
+  };
+
+  const linkPrefix = link => {
+    const path = hrefPath(link);
+    if (!path || /^(javascript|mailto|tel|data|blob):/i.test(path)) return '';
+    let url = null;
+    try {
+      url = new URL(path, document.baseURI);
+    } catch {
+      return '';
+    }
+    const segment = url.pathname.split('/').find(Boolean) || '';
+    const host = url.origin === location.origin ? '' : url.host;
+    if (!segment && !host) return '';
+    return (host + '/' + segment.replace(/\d+/g, '#')).slice(0, 80);
+  };
+
+  const linkPrefixes = (element, limit) => {
+    const out = [];
+    const links = element.getElementsByTagName('a');
+    for (let index = 0; index < links.length && index < LINK_SCAN && out.length < limit; index++) {
+      const prefix = linkPrefix(links[index]);
+      if (prefix && !out.includes(prefix)) out.push(prefix);
+    }
+    return out;
+  };
+
+  dom.identityOf = element => {
+    const idn = identityNow(element);
+    const heading = headingOf(element);
+    if (heading) idn.heading = heading;
+    const links = linkPrefixes(element, LINK_SET);
+    if (links.length) idn.links = links;
+    return idn;
+  };
 
   const IDENTITY_WEIGHTS = [['href', 1.5], ['name', 1.5], ['text', 1.5], ['testid', 1.5], ['tag', 1.5], ['role', 0.5], ['landmark', 0.5]];
   const GROUP_PARTS = 'a[href],button,input,select,textarea,[role="button"],[role="link"],[role="menuitem"],[role="tab"]';
@@ -662,7 +705,43 @@
 
   dom.identityScore = (element, idn, strict) => {
     if (!element || !idn) return 0;
-    return identityScore(dom.identityOf(element), maskedIdentity(idn), strict ? null : () => element.querySelector(GROUP_PARTS) !== null);
+    return identityScore(identityNow(element), maskedIdentity(idn), strict ? null : () => element.querySelector(GROUP_PARTS) !== null);
+  };
+
+  const TEXT_ANCHORS = ['id-weak', 'position'];
+  const EVIDENCE = ['href', 'testid', 'name', 'text'];
+
+  dom.hasEvidence = idn => EVIDENCE.some(field => Boolean(idn[field]));
+
+  const conflicts = (now, idn) => {
+    if (now.tag !== idn.tag) return true;
+    if (idn.href && now.href && idn.href !== now.href) return true;
+    if (idn.testid && now.testid && idn.testid !== now.testid) return true;
+    const label = idn.name !== idn.text ? idn.name : '';
+    return Boolean(label) && Boolean(now.name) && now.name !== now.text && !sameWords(label, now.name);
+  };
+
+  const groupDiffers = (element, idn) => {
+    const heading = idn.heading ? headingOf(element) : '';
+    if (heading) return !sameWords(heading, idn.heading);
+    if (!Array.isArray(idn.links) || !idn.links.length) return false;
+    const links = linkPrefixes(element, Infinity);
+    return links.length > 0 && !links.some(prefix => idn.links.includes(prefix));
+  };
+
+  const isOwnItem = (element, rule, idn, single) => {
+    const now = identityNow(element);
+    if (rule.row === true && !dom.hasEvidence(now)) return now.tag === idn.tag;
+    const textOnly = TEXT_ANCHORS.includes(rule.anchor);
+    const firm = !textOnly && (rule.anchor !== 'class' || (single && now.tag === idn.tag && now.landmark === idn.landmark));
+    if (firm) return !conflicts(now, idn);
+    let group = null;
+    const isGroup = () => {
+      if (group === null) group = element.querySelector(GROUP_PARTS) !== null;
+      return group;
+    };
+    if (identityScore(now, idn, isGroup) < dom.IDENTITY_PASS) return false;
+    return !(textOnly && isGroup() && groupDiffers(element, idn));
   };
 
   const isOpen = element => {
@@ -675,9 +754,10 @@
   dom.ruleVerdict = rule => {
     const matches = dom.qsa(rule.sel);
     if (!matches.length) return 'none';
+    const idn = maskedIdentity(rule.idn);
     let open = false;
     for (const element of matches.slice(0, MATCH_LIMIT)) {
-      if (dom.identityScore(element, rule.idn, false) >= dom.IDENTITY_PASS) continue;
+      if (isOwnItem(element, rule, idn, matches.length === 1)) continue;
       if (!isOpen(element)) return 'wrong';
       open = true;
     }
@@ -691,17 +771,20 @@
     const scan = (elements, entries) => {
       for (const element of elements) {
         if (root.performance.now() > end) return false;
-        const now = identityFrame(element);
-        let worded = false;
+        const frame = identityFrame(element);
+        let now = null;
+        let heading = null;
         for (const entry of entries) {
           if (entry.hits.length >= 2) continue;
-          if (!worded) {
-            now.name = entry.idn.name;
-            now.text = entry.idn.text;
-            if (identityScore(now, entry.idn, null) < dom.IDENTITY_PASS) continue;
-            identityWords(element, now);
-            worded = true;
+          frame.name = entry.idn.name;
+          frame.text = entry.idn.text;
+          if (identityScore(frame, entry.idn, null) < dom.IDENTITY_PASS) continue;
+          if (entry.idn.heading) {
+            if (heading === null) heading = headingOf(element);
+            if (heading && sameWords(heading, entry.idn.heading)) entry.hits.push(element);
+            continue;
           }
+          if (!now) now = identityWords(element, Object.assign({}, frame));
           if (identityScore(now, entry.idn, null) >= dom.IDENTITY_PASS) entry.hits.push(element);
         }
       }
@@ -903,6 +986,33 @@
     const offsets = rows.map(rowOffset);
     if (!offsets.every(offset => offset && offset[0] === offsets[0][0])) return false;
     return new Set(offsets).size >= Math.max(ROW_SIBLINGS, Math.ceil(rows.length / 2));
+  };
+
+  const FILL_SLACK = 2;
+
+  const fills = (inner, outer) =>
+    Math.abs(inner.left - outer.left) <= FILL_SLACK &&
+    Math.abs(inner.top - outer.top) <= FILL_SLACK &&
+    Math.abs(inner.right - outer.right) <= FILL_SLACK &&
+    Math.abs(inner.bottom - outer.bottom) <= FILL_SLACK;
+
+  const hasBox = element => {
+    const box = element.getBoundingClientRect();
+    return box.width > 0 && box.height > 0;
+  };
+
+  dom.filledRow = element => {
+    if (!element || !element.parentElement || dom.isListRow(element)) return null;
+    const box = element.getBoundingClientRect();
+    if (!(box.width > 0 && box.height > 0)) return null;
+    let node = element;
+    for (let parent = node.parentElement; parent && parent !== document.body && parent !== document.documentElement; parent = node.parentElement) {
+      if (!fills(box, parent.getBoundingClientRect())) return null;
+      if (Array.from(parent.children).some(child => child !== node && hasBox(child))) return null;
+      if (dom.isListRow(parent)) return parent;
+      node = parent;
+    }
+    return null;
   };
 
   dom.nearestDialog = element => {

@@ -558,7 +558,14 @@
       toast('Hiding the whole page is not allowed', true);
       return;
     }
+    const picked = S.selEl;
+    const row = mode === 'hide' && picked ? dom.filledRow(picked) : null;
+    if (row) select(row);
+    const made = row && !currentRule();
     edit(rule => {
+      if (made && !dom.hasEvidence(rule.idn)) {
+        rule.idn = Object.assign(dom.identityOf(picked), { tag: rule.idn.tag, role: rule.idn.role, landmark: rule.idn.landmark });
+      }
       if (rule.d.display === 'none') delete rule.d.display;
       delete rule.d.visibility;
       if (mode === 'hide') rule.d.display = 'none';

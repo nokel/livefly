@@ -330,14 +330,26 @@
   const RULE_LANDMARKS = ['navlike', 'aside', 'main', 'header', 'footer'];
   const IDENTITY_LIMITS = { tag: 40, role: 40, href: 200, name: 80, text: 80, testid: 80 };
 
+  const IDENTITY_HEADING = 80;
+  const IDENTITY_LINKS = 5;
+
+  const identityText = (value, limit) => (typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, limit) : '');
+
   const normalizeIdentity = raw => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const idn = {};
-    for (const [key, limit] of Object.entries(IDENTITY_LIMITS)) {
-      idn[key] = typeof raw[key] === 'string' ? raw[key].replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, limit) : '';
-    }
+    for (const [key, limit] of Object.entries(IDENTITY_LIMITS)) idn[key] = identityText(raw[key], limit);
     if (!idn.tag) return null;
     idn.landmark = RULE_LANDMARKS.includes(raw.landmark) ? raw.landmark : '';
+    const heading = identityText(raw.heading, IDENTITY_HEADING);
+    if (heading) idn.heading = heading;
+    if (Array.isArray(raw.links)) {
+      const links = raw.links
+        .map(link => identityText(link, IDENTITY_HEADING))
+        .filter((link, index, all) => link && all.indexOf(link) === index)
+        .slice(0, IDENTITY_LINKS);
+      if (links.length) idn.links = links;
+    }
     return idn;
   };
 
