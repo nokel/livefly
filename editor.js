@@ -255,11 +255,13 @@
   const isDead = rule => dom.auditRule(rule) === 'dead';
   const ruleElements = rule => (isDead(rule) ? [] : dom.qsa(rule.sel));
   const inScope = rule => (!rule.page || rule.page === location.pathname) && !isDead(rule);
+  const isStopped = rule => Boolean(rule.idn && rule.anchor) && dom.ruleVerdict(rule) === 'wrong';
+  const ownElement = rule => (isStopped(rule) ? null : ruleElements(rule)[0] || null);
 
   const ruleFor = element => {
     let found = null;
     for (const rule of S.site.rules) {
-      if (!inScope(rule) || !dom.matchesSafe(element, rule.sel)) continue;
+      if (!inScope(rule) || !dom.matchesSafe(element, rule.sel) || isStopped(rule)) continue;
       if (!found) found = rule;
       if (dom.qs(rule.sel) === element && dom.countMatches(rule.sel) === 1) return rule;
     }
@@ -320,11 +322,6 @@
 
   const hideOnYouTube = entry => {
     pushUndo();
-    const rule = currentRule();
-    if (rule && !rule.locked && rule.d.display === 'none') {
-      delete rule.d.display;
-      afterChange();
-    }
     S.ytOwn = S.ytOwn.concat(entry);
     deselect();
     LF.youtube.apply({ add: [entry] });
@@ -377,7 +374,7 @@
 
   const refreshMatches = () => {
     const next = new Map();
-    for (const rule of S.site.rules) next.set(rule.id, ruleElements(rule).slice(0, 40));
+    for (const rule of S.site.rules) next.set(rule.id, core.guard.status(rule) === 'stopped' ? [] : ruleElements(rule).slice(0, 40));
     S.matches = next;
   };
 
@@ -447,7 +444,7 @@
       const own = currentRule();
       if (own) return own;
     }
-    const found = S.site.rules.find(rule => inScope(rule) && dom.qs(rule.sel) === element && dom.countMatches(rule.sel) === 1);
+    const found = S.site.rules.find(rule => inScope(rule) && dom.qs(rule.sel) === element && dom.countMatches(rule.sel) === 1 && !isStopped(rule));
     if (found) return found;
     const rule = newRule(element);
     S.site.rules.unshift(rule);
@@ -462,7 +459,7 @@
     pushUndo();
     S.site.names = S.site.names.filter(entry => entry.sel !== selector);
     if (name && name !== natural) S.site.names.push({ sel: selector, name });
-    const rule = S.site.rules.find(item => item.sel === selector);
+    const rule = S.site.rules.find(item => item.sel === selector && !isStopped(item));
     if (rule) rule.name = name || natural;
     rebuildNames();
     scheduleSave();
@@ -489,7 +486,7 @@
   };
 
   const selectRule = rule => {
-    const element = ruleElements(rule)[0] || null;
+    const element = ownElement(rule);
     S.childTrail = [];
     S.selEl = element;
     S.selRuleId = rule.id;
@@ -601,7 +598,7 @@
     const shown = visibilityMode(currentRule()) === 'show';
     const entry = shown && LF.youtube ? LF.youtube.entryOf(S.selEl) : null;
     if (entry) hideOnYouTube(entry);
-    else setVisibility(shown || seenOnYouTube() ? 'hide' : 'show');
+    else setVisibility(shown ? 'hide' : 'show');
   };
 
   const undo = () => {
@@ -1133,7 +1130,7 @@
           onclick: event => {
             event.stopPropagation();
             S.selRuleId = rule.id;
-            S.selEl = ruleElements(rule)[0] || null;
+            S.selEl = ownElement(rule);
             toggleHide();
           }
         }, icon(hidden ? 'eyeOff' : 'eye')),
