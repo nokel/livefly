@@ -867,6 +867,41 @@
     return lock;
   };
 
+  const FLOW = /^(auto|scroll)$/;
+  const NO_PAN = /^(none|pinch-zoom)$/;
+  const GESTURE_SURFACES =
+    'canvas,video,iframe,embed,object,.gm-style,.leaflet-container,.mapboxgl-map,.maplibregl-map,.ol-viewport,.esri-view,.cesium-widget,.MicrosoftMap,.mk-map-view';
+
+  const roomOn = (delta, at, size, reversed) => {
+    if (size <= 1) return false;
+    const low = reversed || at < 0 ? -size : 0;
+    return delta > 0 ? at < low + size - 1 : at > low + 1;
+  };
+
+  const hasRoom = (element, style, dx, dy) =>
+    (dx !== 0 && roomOn(dx, element.scrollLeft, element.scrollWidth - element.clientWidth, style.direction === 'rtl')) ||
+    (dy !== 0 && roomOn(dy, element.scrollTop, element.scrollHeight - element.clientHeight, false));
+
+  dom.pageTakesScroll = (path, dx, dy) => {
+    const html = document.documentElement;
+    const body = document.body;
+    const view = document.scrollingElement;
+    if (!html || !view) return false;
+    const hs = getComputedStyle(html);
+    const bs = body ? getComputedStyle(body) : hs;
+    const spread = Boolean(body) && hs.overflowX === 'visible' && hs.overflowY === 'visible';
+    const source = spread ? bs : hs;
+    if (!hasRoom(view, bs, CUT.test(source.overflowX) ? 0 : dx, CUT.test(source.overflowY) ? 0 : dy)) return false;
+    for (const node of path) {
+      if (!node || node.nodeType !== 1 || node === html || node === view || (spread && node === body)) continue;
+      if (node.matches(GESTURE_SURFACES)) return false;
+      const style = getComputedStyle(node);
+      if (NO_PAN.test(style.touchAction)) return false;
+      if (hasRoom(node, style, FLOW.test(style.overflowX) ? dx : 0, FLOW.test(style.overflowY) ? dy : 0)) return false;
+    }
+    return true;
+  };
+
   dom.rootSignature = () =>
     [document.documentElement, document.body]
       .map(element => {

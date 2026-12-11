@@ -310,6 +310,8 @@
     return Object.keys(SCROLL_FIXES).filter(kind => wanted.has(kind)).map(kind => SCROLL_FIXES[kind]).join('\n');
   };
 
+  LF.scrollMode = site => (site && (site.scroll === 'wheel' || site.scroll === 'off') ? site.scroll : 'bar');
+
   const RULE_ANCHORS = ['testid', 'href', 'has-link', 'data-label', 'aria-label', 'has-label', 'id', 'class', 'id-weak', 'position'];
   const RULE_LANDMARKS = ['navlike', 'aside', 'main', 'header', 'footer'];
   const IDENTITY_LIMITS = { tag: 40, role: 40, href: 200, name: 80, text: 80, testid: 80 };
@@ -455,7 +457,7 @@
     site.cssSrc = typeof raw.cssSrc === 'string' ? raw.cssSrc.slice(0, 500000) : '';
     site.rev = typeof raw.rev === 'string' ? raw.rev : '';
     site.updated = Number(raw.updated) || 0;
-    if (raw.keepScroll === false) site.keepScroll = false;
+    if (LF.scrollMode(raw) !== 'bar') site.scroll = raw.scroll;
     if (Array.isArray(raw.rules)) {
       site.rules = raw.rules.map(normalizeRule).filter(Boolean).slice(0, LF.MAX_RULES);
     }
@@ -528,7 +530,7 @@
       site.popups.length > 0 ||
       (site.names || []).length > 0 ||
       LF.ytCount(site) > 0 ||
-      site.keepScroll === false);
+      LF.scrollMode(site) !== 'bar');
 
   LF.countActive = site => {
     if (!site) return 0;

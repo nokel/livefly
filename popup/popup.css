@@ -78,6 +78,7 @@ button:disabled { opacity: .5; cursor: default; }
 .switch { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .switch input { width: 15px; height: 15px; accent-color: var(--accent); margin: 0; }
 .switch.small { font-size: 12px; color: var(--muted); }
+.switch.choice { justify-content: space-between; }
 
 .summary { margin: 10px 0 4px; color: var(--muted); }
 
@@ -108,7 +109,7 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
 li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--panel); border-radius: 8px; }
 li .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-li select { font: inherit; background: var(--field); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 2px 4px; }
+li select, .choice select { font: inherit; background: var(--field); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 2px 4px; }
 li button { padding: 2px 8px; }
 li.empty { color: var(--muted); background: none; padding-left: 0; }
 li .kind { color: var(--muted); font-size: 11px; }

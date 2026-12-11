@@ -27,7 +27,11 @@
     <div class="switches">
       <label class="switch"><input type="checkbox" id="enabled"><span>Apply my edits on this site</span></label>
       <label class="switch"><input type="checkbox" id="popupsOn"><span>Auto-close remembered popups</span></label>
-      <label class="switch"><input type="checkbox" id="keepScroll"><span>Keep page scrolling on</span></label>
+      <label class="switch choice"><span>Page scrolling</span><select id="scroll">
+        <option value="bar">Scrollbar only</option>
+        <option value="wheel">Scroll wheel and scrollbar</option>
+        <option value="off">Off</option>
+      </select></label>
     </div>
 
     <p class="summary" id="summary"></p>

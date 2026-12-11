@@ -40,6 +40,7 @@
   core.dispose = () => {
     core.setEventHook(null);
     core.scroll.stop();
+    for (const type of GESTURE_EVENTS) root.removeEventListener(type, onGesture, GESTURE_OPTIONS);
     core.editorHook = null;
     const editor = LF.editor;
     if (editor && editor.state && editor.state.active) {
@@ -154,6 +155,8 @@
   const TRY_MS = 250;
   const SETTLE_ROUNDS = 8;
   const MAX_OPEN_STATES = 32;
+  const GESTURE_EVENTS = ['wheel', 'touchstart', 'touchmove'];
+  const GESTURE_OPTIONS = { capture: true, passive: true };
 
   const scroll = (core.scroll = {
     css: '',
@@ -161,6 +164,9 @@
     steadyX: false,
     open: new Set(),
     dialogs: new WeakMap(),
+    held: false,
+    heldAt: -Infinity,
+    touch: null,
     input: -Infinity,
     moved: -Infinity,
     body: null,
@@ -174,24 +180,46 @@
     stop: () => {}
   });
 
-  const startScroll = () => {
-    const userDialogShown = () => {
-      const now = root.performance.now();
-      let shown = false;
-      for (const element of LF.dom.qsa(DIALOGS)) {
-        if (!LF.dom.isShown(element)) {
-          scroll.dialogs.delete(element);
-          continue;
-        }
-        if (!scroll.dialogs.has(element)) scroll.dialogs.set(element, now - scroll.input <= USER_MS);
-        if (scroll.dialogs.get(element)) shown = true;
+  const userDialogShown = () => {
+    const now = root.performance.now();
+    let shown = false;
+    for (const element of LF.dom.qsa(DIALOGS)) {
+      if (!LF.dom.isShown(element)) {
+        scroll.dialogs.delete(element);
+        continue;
       }
-      return shown;
-    };
+      if (!scroll.dialogs.has(element)) scroll.dialogs.set(element, now - scroll.input <= USER_MS);
+      if (scroll.dialogs.get(element)) shown = true;
+    }
+    scroll.held = shown;
+    scroll.heldAt = now;
+    return shown;
+  };
 
+  const gestureDeltas = event => {
+    if (event.type === 'wheel') return event.ctrlKey || event.metaKey ? null : [event.deltaX, event.deltaY];
+    const last = scroll.touch;
+    const point = event.touches[0];
+    scroll.touch = point ? { x: point.clientX, y: point.clientY } : null;
+    if (event.type !== 'touchmove' || event.touches.length !== 1 || !last) return null;
+    return [last.x - point.clientX, last.y - point.clientY];
+  };
+
+  const onGesture = event => {
+    if (!event.isTrusted) return;
+    const deltas = gestureDeltas(event);
+    if (!deltas || !core.ready || core.paused || LF.scrollMode(core.site) !== 'wheel') return;
+    if (!LF.dom.pageTakesScroll(event.composedPath(), deltas[0], deltas[1])) return;
+    if (root.performance.now() - scroll.heldAt > CHECK_MS ? userDialogShown() : scroll.held) return;
+    event.stopImmediatePropagation();
+  };
+
+  if (isTop) for (const type of GESTURE_EVENTS) root.addEventListener(type, onGesture, GESTURE_OPTIONS);
+
+  const startScroll = () => {
     const plan = () => {
       const none = { kinds: [], top: 0, left: 0 };
-      if (!core.ready || core.paused || core.site.keepScroll === false) return none;
+      if (!core.ready || core.paused || LF.scrollMode(core.site) === 'off') return none;
       if (userDialogShown()) return none;
       const signature = LF.dom.rootSignature();
       if (scroll.kinds.length && scroll.open.has(signature)) return none;
