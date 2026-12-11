@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "livefly",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Edit any website like layers in a design tool. Move, resize, hide and restyle regions, write custom CSS, and auto-close popups. Everything persists per site.",
   "minimum_chrome_version": "111",
   "icons": {

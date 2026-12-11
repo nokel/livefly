@@ -121,6 +121,32 @@ const allowPopupClick = async (host, id) => {
   return { allow: true };
 };
 
+let coverChain = Promise.resolve();
+
+const syncCover = () => {
+  coverChain = coverChain
+    .then(async () => {
+      const want = LF.coverHosts(await chrome.storage.local.get(null));
+      const have = (await chrome.scripting.getRegisteredContentScripts()).map(script => script.id);
+      const gone = have.filter(id => !want.includes(id));
+      if (gone.length) await chrome.scripting.unregisterContentScripts({ ids: gone });
+      for (const host of want.filter(id => !have.includes(id))) {
+        await chrome.scripting.registerContentScripts([{ id: host, matches: LF.coverMatches(host), js: ['cover.js'], runAt: 'document_start', allFrames: true }]).catch(() => {});
+      }
+    })
+    .catch(() => {});
+  return coverChain;
+};
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') return;
+  const covered = (key, value) => LF.coverHosts({ [key]: value }).length > 0;
+  const moved = key => key === LF.SETTINGS_KEY || (key.startsWith(LF.SITE_PREFIX) && covered(key, changes[key].oldValue) !== covered(key, changes[key].newValue));
+  if (Object.keys(changes).some(moved)) syncCover();
+});
+
+chrome.runtime.onStartup.addListener(syncCover);
+
 const handlers = {
   async css(message, sender) {
     const tabId = sender.tab && sender.tab.id;
@@ -242,5 +268,6 @@ const injectIntoOpenTabs = async () => {
 };
 
 chrome.runtime.onInstalled.addListener(details => {
+  syncCover();
   if (details.reason === 'install' || details.reason === 'update') injectIntoOpenTabs();
 });

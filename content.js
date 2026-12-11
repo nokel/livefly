@@ -162,7 +162,10 @@
     try {
       if (!text) {
         if (core.fallback) {
-          core.fallback.replaceSync('');
+          try {
+            core.fallback.replaceSync('');
+          } catch {
+          }
           document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== core.fallback);
         }
         return;
@@ -617,6 +620,7 @@
     core.resolveReady();
     guard.review();
     core.sync();
+    if (LF.uncover) LF.uncover();
     if (isTop) startScroll();
     LF.popups.update(core.site);
     report();

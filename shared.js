@@ -9,7 +9,7 @@
   LF.MAX_NAMES = 1000;
   LF.MAX_CSS = 500000;
   LF.BOOST_ID = 'lf-boost';
-  LF.BUILD = '1.4.0';
+  LF.BUILD = '1.4.1';
   LF.YT_HOST = 'youtube.com';
   LF.MAX_YT_VIDEOS = 5000;
   LF.MAX_YT_CHANNELS = 2000;
@@ -691,6 +691,20 @@
     if (site.popupsEnabled !== false) count += site.popups.filter(p => p.on !== false).length;
     return count;
   };
+
+  const COVER_HOST = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/;
+
+  LF.coverHosts = stored => {
+    const all = stored || {};
+    if (all[LF.SETTINGS_KEY] && all[LF.SETTINGS_KEY].paused) return [];
+    return Object.keys(all)
+      .filter(key => key.startsWith(LF.SITE_PREFIX))
+      .map(key => [key.slice(LF.SITE_PREFIX.length), LF.normalizeSite(all[key])])
+      .filter(([host, site]) => COVER_HOST.test(host) && (LF.countActive(site) > 0 || (site.enabled !== false && site.css.trim().length > 0)))
+      .map(([host]) => host);
+  };
+
+  LF.coverMatches = host => ['*://' + host + '/*'].concat(/(^|\.)\d+$/.test(host) ? [] : ['*://www.' + host + '/*']);
 
   LF.parseDeclarations = text => {
     const out = {};
