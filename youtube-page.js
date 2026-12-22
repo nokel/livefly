@@ -342,6 +342,9 @@
 
   const onNavigate = () => {
     dropPage();
+    clearTimeout(refill.late);
+    refill.late = 0;
+    refill.next = 0;
     refill.empty = 0;
     refill.run = 0;
     refillSoon();
