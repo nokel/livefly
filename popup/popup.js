@@ -126,16 +126,11 @@
     }
   };
 
-  const CHOICE_NAMES = { shorts: 'All Shorts', boxes: 'All boxes on Home (Breaking news and others)', mixes: 'All Mixes' };
-
   const renderYouTube = () => {
     const list = $('ytList');
     list.textContent = '';
     $('ytCount').textContent = String(LF.ytCount(site));
-    const entries = LF.YT_CHOICES.filter(choice => site.yt[choice])
-      .map(choice => ({ kind: choice, entry: { id: '', name: CHOICE_NAMES[choice], at: Infinity } }))
-      .concat(site.yt.channels.map(entry => ({ kind: 'channel', entry })), site.yt.videos.map(entry => ({ kind: 'video', entry })), site.yt.lists.map(entry => ({ kind: 'playlist', entry })))
-      .sort((a, b) => (b.entry.at === a.entry.at ? 0 : b.entry.at - a.entry.at));
+    const entries = LF.ytHidden(site);
     if (!entries.length) {
       const empty = document.createElement('li');
       empty.className = 'empty';
@@ -143,20 +138,20 @@
       list.append(empty);
       return;
     }
-    for (const { kind, entry } of entries) {
+    for (const { kind, id, name: title } of entries) {
       const item = document.createElement('li');
       const label = document.createElement('span');
       label.className = 'kind';
-      label.textContent = { channel: 'Channel', video: 'Video', playlist: LF.ytListName(entry.id), mixes: 'Mixes' }[kind] || 'Shelves';
+      label.textContent = LF.ytLabel(kind, id);
       const name = document.createElement('span');
       name.className = 'name';
-      name.textContent = entry.name || entry.id;
-      if (entry.id) name.title = entry.id;
+      name.textContent = title || id;
+      if (id) name.title = id;
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = '×';
       remove.title = 'Show it again';
-      remove.addEventListener('click', () => save({ yt: { remove: [{ kind, id: entry.id }] } }));
+      remove.addEventListener('click', () => save({ yt: { remove: [{ kind, id }] } }));
       item.append(label, name, remove);
       list.append(item);
     }

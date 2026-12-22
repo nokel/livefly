@@ -9,7 +9,7 @@
   LF.MAX_NAMES = 1000;
   LF.MAX_CSS = 500000;
   LF.BOOST_ID = 'lf-boost';
-  LF.BUILD = '1.4.1';
+  LF.BUILD = '1.4.2';
   LF.YT_HOST = 'youtube.com';
   LF.MAX_YT_VIDEOS = 5000;
   LF.MAX_YT_CHANNELS = 2000;
@@ -513,6 +513,7 @@
   };
 
   LF.YT_CHOICES = ['shorts', 'boxes', 'mixes'];
+  LF.YT_CHOICE_NAMES = { shorts: 'All Shorts', boxes: 'All boxes on Home (Breaking news and others)', mixes: 'All Mixes' };
 
   const ytName = value =>
     typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) : '';
@@ -591,6 +592,24 @@
   };
 
   LF.ytCount = site => (site && site.yt ? site.yt.videos.length + site.yt.channels.length + site.yt.lists.length + LF.YT_CHOICES.filter(choice => site.yt[choice]).length : 0);
+
+  LF.ytLabel = (kind, id) => ({ channel: 'Channel', video: 'Video', playlist: LF.ytListName(id), mixes: 'Mixes' })[kind] || 'Shelves';
+
+  LF.ytLink = (kind, id) => {
+    if (kind === 'video') return 'https://www.youtube.com/watch?v=' + id;
+    if (kind === 'channel') return 'https://www.youtube.com/channel/' + id;
+    if (kind !== 'playlist') return '';
+    if (LF.YT_CHANNEL.test(id)) return 'https://www.youtube.com/channel/' + id;
+    return LF.YT_PLAYLIST.test(id) ? 'https://www.youtube.com/playlist?list=' + id : '';
+  };
+
+  LF.ytHidden = site => {
+    const saved = (kind, list) => list.map(entry => ({ kind, id: entry.id, name: entry.name, at: entry.at }));
+    return LF.YT_CHOICES.filter(choice => site.yt[choice])
+      .map(choice => ({ kind: choice, id: '', name: LF.YT_CHOICE_NAMES[choice], at: Infinity }))
+      .concat(saved('channel', site.yt.channels), saved('video', site.yt.videos), saved('playlist', site.yt.lists))
+      .sort((a, b) => (b.at === a.at ? 0 : b.at - a.at));
+  };
 
   LF.normalizeSite = raw => {
     const site = LF.emptySite();

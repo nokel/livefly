@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="options.css">
 </head>
 <body>
-  <div class="wrap">
+  <main class="wrap">
     <h1><span class="dot"></span>livefly</h1>
     <p class="lead">Every edit lives in this browser profile and is applied again on each visit. Nothing leaves your computer.</p>
 
@@ -17,27 +17,60 @@
 
     <section class="card">
       <div class="head">
-        <h2>Sites <span class="badge" id="count">0</span></h2>
+        <h2 id="sitesTitle" tabindex="-1">Sites <span class="badge" id="count">0</span></h2>
         <div class="tools">
           <button type="button" id="export">Export saved changes</button>
           <button type="button" id="import">Import changes</button>
           <input type="file" id="file" accept="application/json,.json" hidden>
         </div>
       </div>
-      <p class="msg" id="message" hidden></p>
-      <table>
+      <table id="sites" aria-labelledby="sitesTitle" hidden>
         <thead>
-          <tr><th>Site</th><th>Edits</th><th>Popups</th><th>Custom CSS</th><th>On</th><th></th></tr>
+          <tr><th scope="col">Site</th><th scope="col">Saved</th><th scope="col">Edits on</th><th scope="col"><span class="quiet">Delete</span></th></tr>
         </thead>
         <tbody id="rows"></tbody>
       </table>
       <p class="empty" id="empty" hidden>No sites yet. Open any website, click the livefly icon and choose Edit page.</p>
     </section>
 
+    <section class="card" id="youtube" aria-labelledby="ytTitle" hidden>
+      <div class="head">
+        <h2 id="ytTitle">Hidden on YouTube <span class="badge" id="ytCount">0</span></h2>
+        <input type="search" id="ytFilter" placeholder="Filter by title or id" aria-label="Filter the YouTube list by title or id" autocomplete="off" spellcheck="false">
+      </div>
+      <p id="ytOff" class="note" hidden></p>
+      <p id="ytNone" class="empty" role="status" hidden></p>
+      <div class="group" id="ytChoices" hidden>
+        <h3>All of one kind <span class="badge"></span></h3>
+        <ul></ul>
+      </div>
+      <div class="group" id="ytVideos" hidden>
+        <h3>Videos <span class="badge"></span></h3>
+        <ul></ul>
+      </div>
+      <div class="group" id="ytChannels" hidden>
+        <h3>Channels <span class="badge"></span></h3>
+        <ul></ul>
+      </div>
+      <div class="group" id="ytLists" hidden>
+        <h3>Playlists and other tiles <span class="badge"></span></h3>
+        <ul></ul>
+      </div>
+    </section>
+
     <section class="card">
       <h2>Shortcuts</h2>
-      <p>Alt+Shift+E opens the editor on the current page. Alt+Shift+P pauses or resumes edits on the current site. You can change both at <code>vivaldi://extensions/shortcuts</code>.</p>
+      <p>Open the editor on the current page: <code id="keyEditor"></code></p>
+      <p>Pause or resume edits on the current site: <code id="keySite"></code></p>
+      <p>You can change both at <code>vivaldi://extensions/shortcuts</code>.</p>
     </section>
+  </main>
+  <div class="toast" role="status">
+    <div class="msg" id="message" hidden>
+      <span id="messageText"></span>
+      <button type="button" id="messageAction" class="link" hidden></button>
+      <button type="button" id="messageClose" class="link" title="Close this message" aria-label="Close this message">×</button>
+    </div>
   </div>
   <script src="../shared.js"></script>
   <script src="../backup.js"></script>
