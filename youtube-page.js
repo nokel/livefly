@@ -31,7 +31,6 @@
   const REFILL_LIMIT_MS = 10000;
   const REFILL_TRIES = 3;
   const REFILL_RUN = 8;
-  const HOME_FETCHES = 4;
   const SCAN_LIMIT = 3000;
 
   const get = (object, path) =>
@@ -155,7 +154,7 @@
 
   const refilled = new WeakSet();
   const spent = new WeakSet();
-  const refill = { busy: false, page: null, timer: 0, late: 0, next: 0, empty: 0, run: 0 };
+  const refill = { busy: false, page: null, timer: 0, late: 0, next: 0, home: 0, scrolled: false, empty: 0, run: 0 };
 
   const contentsOf = grid => (grid.data && Array.isArray(grid.data.contents) ? grid.data.contents : []);
 
@@ -245,7 +244,7 @@
     else if (!more) refill.empty = Math.min(refill.empty + 1, REFILL_TRIES);
     const wait = added || more ? (refill.run < REFILL_RUN ? 0 : REFILL_GAP_MS) : REFILL_GAP_MS * refill.empty;
     refill.next = Date.now() + wait;
-    if (added || more || refill.empty < REFILL_TRIES) setTimeout(refillSoon, wait);
+    if (added || more || refill.scrolled || refill.empty < REFILL_TRIES) setTimeout(refillSoon, wait);
   };
 
   const homeEntries = async () => {
@@ -260,9 +259,9 @@
     let added = 0;
     let more = false;
     refill.busy = true;
+    refill.scrolled = false;
     try {
-      const results = await Promise.allSettled(Array.from({ length: HOME_FETCHES }, homeEntries));
-      const fresh = results.flatMap(result => (result.status === 'fulfilled' ? result.value : []));
+      const fresh = await homeEntries();
       if (fresh.length && alive() && openHome() === grid && feedEnded(grid) && grid.data === data) {
         added = addEntries(grid, fresh);
         more = fresh.some(isMore);
@@ -270,7 +269,23 @@
     } catch {
       added = 0;
     }
+    refill.home = Date.now();
     refillDone(added, more);
+  };
+
+  const lateCheck = wait => {
+    if (refill.late) return;
+    refill.late = setTimeout(() => {
+      refill.late = 0;
+      refillSoon();
+    }, wait);
+  };
+
+  const homeSoon = grid => {
+    if (refill.empty >= REFILL_TRIES && !refill.scrolled) return;
+    const wait = refill.home + REFILL_GAP_MS * Math.max(refill.empty, 1) - Date.now();
+    if (wait > 0) lateCheck(wait);
+    else homeNow(grid);
   };
 
   const dropPage = () => {
@@ -321,7 +336,7 @@
     const grid = openHome();
     if (!grid || !contentsOf(grid).length) return;
     if (!needsMore(grid)) refill.run = 0;
-    else if (feedEnded(grid)) homeNow(grid);
+    else if (feedEnded(grid)) homeSoon(grid);
     else pageNow(grid);
   };
 
@@ -330,13 +345,9 @@
   };
 
   const onScroll = () => {
+    refill.scrolled = true;
     const wait = refill.next - Date.now();
-    if (wait > 0 && refill.empty >= REFILL_TRIES && !refill.late) {
-      refill.late = setTimeout(() => {
-        refill.late = 0;
-        refillSoon();
-      }, wait);
-    }
+    if (wait > 0 && refill.empty >= REFILL_TRIES) lateCheck(wait);
     refillSoon();
   };
 
