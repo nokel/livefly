@@ -28,6 +28,15 @@
   const EMPTY_PAGES = 3;
   const CHECK_MS = 100;
   const REFRESH_LIMIT_MS = 10000;
+  const CHIPS = 'ytd-feed-filter-chip-bar-renderer #chips > yt-chip-cloud-chip-renderer';
+  const PAGE_DATA = /var ytInitialData = (\{.*?\});<\/script>/s;
+  const RELATED = 'contents.twoColumnWatchNextResults.secondaryResults.secondaryResults.results';
+  const RELATED_LIMIT = 20;
+  const RELATED_LIMIT_MS = 15000;
+  const FAILED_WAIT_MS = 300000;
+  const REFUSED_WAIT_MS = 3600000;
+  const REFUSED = [403, 429];
+  const WAIT_KEY = 'livefly-related-wait';
   const SCAN_LIMIT = 3000;
 
   const get = (object, path) =>
@@ -148,7 +157,8 @@
   };
 
   const paging = { first: null, loader: null, key: null, mark: null, empty: 0, held: null };
-  const notice = { host: null, title: null, text: null, button: null, state: '', from: null, until: 0 };
+  const notice = { host: null, title: null, text: null, more: null, refresh: null, state: '', from: null, until: 0 };
+  const related = { busy: false, armed: true, count: 0, empty: 0, last: null, wait: 0, asked: new Set(), used: new WeakSet() };
   let timer = 0;
 
   const contentsOf = grid => (grid.data && Array.isArray(grid.data.contents) ? grid.data.contents : []);
@@ -211,8 +221,142 @@
     return loader ? listEnded(loader) : !contents.some(entry => entry && entry.continuationItemRenderer);
   };
 
+  const mainFeed = grid => {
+    const chips = [...grid.closest('ytd-browse').querySelectorAll(CHIPS)];
+    return !chips.length || chips.some(chip => chip.hasAttribute('selected') && Boolean(chip.data) && chip.data.isSelected === true);
+  };
+
+  const homeGrid = () => {
+    const grid = location.pathname === '/' ? document.querySelector(HOME_GRID) : null;
+    return grid && grid.getClientRects().length ? grid : null;
+  };
+
+  const waitUntil = () => {
+    let saved = 0;
+    try {
+      saved = Number(localStorage.getItem(WAIT_KEY)) || 0;
+    } catch {
+      saved = 0;
+    }
+    const latest = Date.now() + REFUSED_WAIT_MS;
+    return Math.max(0, ...[saved, related.wait].filter(time => time <= latest));
+  };
+
+  const waitFor = time => {
+    related.wait = Date.now() + time;
+    try {
+      localStorage.setItem(WAIT_KEY, String(related.wait));
+    } catch {
+    }
+  };
+
+  const refusal = text => Object.assign(new Error(text), { refused: true });
+
+  const relatedTo = async video => {
+    const response = await fetch('/watch?v=' + video, { credentials: 'same-origin', redirect: 'manual', signal: AbortSignal.timeout(RELATED_LIMIT_MS) });
+    if (response.type === 'opaqueredirect' || REFUSED.includes(response.status)) throw refusal('YouTube refused the request');
+    if (!response.ok) throw new Error('YouTube answered ' + response.status);
+    const found = PAGE_DATA.exec(await response.text());
+    if (!found) throw refusal('YouTube sent a page with no data');
+    const results = get(JSON.parse(found[1]), RELATED);
+    if (!Array.isArray(results)) return [];
+    return results
+      .flatMap(item => get(item, 'itemSectionRenderer.contents') || [item])
+      .map(item => item && item.lockupViewModel)
+      .filter(lockup => lockup && lockup.contentType === VIDEO_TYPE && videoOf(lockup))
+      .map(lockup => ({ richItemRenderer: { content: { lockupViewModel: lockup } } }));
+  };
+
+  const videosIn = grid => {
+    const found = new Set(contentsOf(grid).map(entryItem));
+    for (const tile of grid.querySelectorAll('[data-lf-v],[data-lf-l]')) found.add(tile.getAttribute('data-lf-v')).add(tile.getAttribute('data-lf-l'));
+    return found;
+  };
+
+  const newVideos = (entries, have) => {
+    const probe = document.documentElement.appendChild(document.createElement('lf-probe'));
+    const found = [];
+    for (const entry of entries) {
+      const lockup = lockupIn(entry.richItemRenderer);
+      const video = videoOf(lockup);
+      const channels = channelsOf(lockup);
+      if (have.has(video) || !channels.length) continue;
+      have.add(video);
+      probe.setAttribute('data-lf-v', video);
+      probe.setAttribute('data-lf-c', channels.join(' '));
+      if (getComputedStyle(probe).display !== 'none') found.push(entry);
+    }
+    probe.remove();
+    return found;
+  };
+
+  const addVideos = (grid, entries) => {
+    const add = newVideos(entries, videosIn(grid));
+    if (!add.length) return 0;
+    const contents = contentsOf(grid).filter(entry => !entry || !entry.continuationItemRenderer).concat(add);
+    grid.data = Object.assign({}, grid.data, { contents });
+    if (contentsOf(grid).length !== contents.length) broken.add(grid);
+    related.last = { data: grid.data, video: entryItem(add[add.length - 1]) };
+    return add.length;
+  };
+
+  const seedIn = tiles =>
+    tiles.find(tile => {
+      const data = dataOf(tile);
+      const video = tile.getAttribute('data-lf-v') || '';
+      return data && !related.used.has(data) && VIDEO.test(video) && !related.asked.has(video) && tile.offsetHeight > 0;
+    });
+
+  const lookUp = async (grid, seed) => {
+    const data = grid.data;
+    const video = seed.getAttribute('data-lf-v');
+    related.busy = true;
+    related.armed = false;
+    related.count++;
+    related.used.add(dataOf(seed));
+    related.asked.add(video);
+    try {
+      const entries = await relatedTo(video);
+      if (alive() && active() && homeGrid() === grid && grid.data === data && feedEnded(grid) && mainFeed(grid)) {
+        related.empty = addVideos(grid, entries) ? 0 : related.empty + 1;
+      }
+    } catch (error) {
+      waitFor(error && error.refused ? REFUSED_WAIT_MS : FAILED_WAIT_MS);
+    }
+    related.busy = false;
+    checkSoon();
+  };
+
+  const drawn = (grid, tiles) => {
+    const last = related.last;
+    if (last && last.data === grid.data) {
+      const tile = tiles.find(each => each.getAttribute('data-lf-v') === last.video);
+      if (!tile || (!tile.offsetHeight && getComputedStyle(tile).display !== 'none')) return false;
+    }
+    related.last = null;
+    return true;
+  };
+
+  const endState = (grid, tiles) => {
+    if (broken.has(grid) || !mainFeed(grid)) return 'ended';
+    if (related.busy) return 'loading';
+    if (Date.now() < waitUntil()) return 'waiting';
+    return related.count < RELATED_LIMIT && seedIn(tiles) ? 'more' : 'ended';
+  };
+
+  const lookUpAtEnd = (grid, tiles) => {
+    if (document.hidden || !drawn(grid, tiles)) return;
+    if (notice.host.getBoundingClientRect().top >= innerHeight) related.armed = true;
+    else if (related.armed && related.empty < EMPTY_PAGES) {
+      lookUp(grid, seedIn(tiles));
+      showNotice(grid, 'loading', tiles);
+    }
+  };
+
   const refreshHome = () => {
+    if (!alive()) return;
     const grid = document.querySelector(HOME_GRID);
+    notice.refresh.disabled = true;
     notice.from = grid && grid.data;
     notice.until = Date.now() + REFRESH_LIMIT_MS;
     setTimeout(checkSoon, REFRESH_LIMIT_MS);
@@ -222,15 +366,15 @@
     else location.reload();
   };
 
-  const onButton = () => {
+  const loadMore = () => {
     if (!alive()) return;
-    if (notice.state === 'paused') {
-      resume();
-      checkSoon();
-    } else if (notice.state === 'ended') {
-      notice.button.disabled = true;
-      refreshHome();
+    if (notice.state === 'paused') resume();
+    else if (notice.state === 'more') {
+      related.armed = true;
+      related.empty = 0;
+      related.last = null;
     }
+    checkSoon();
   };
 
   const part = (tag, css) => {
@@ -239,17 +383,24 @@
     return element;
   };
 
+  const makeButton = (text, onPress) => {
+    const button = part('button', 'height:36px;margin:0 4px;padding:0 16px;border:0;border-radius:18px;font:500 14px/36px Roboto,Arial,sans-serif;color:var(--yt-spec-text-primary,inherit);background:var(--yt-spec-badge-chip-background,rgba(128,128,128,.25));cursor:pointer');
+    button.type = 'button';
+    button.textContent = text;
+    button.addEventListener('click', onPress);
+    return button;
+  };
+
   const makeNotice = () => {
     notice.host = part(NOTICE, 'display:block;box-sizing:border-box;width:100%;padding:32px 24px 48px;text-align:center;font-family:Roboto,Arial,sans-serif;color:var(--yt-spec-text-primary,inherit)');
     const status = part('div', 'margin:0 0 16px');
     status.setAttribute('role', 'status');
     notice.title = part('div', 'font-size:16px;line-height:22px;font-weight:500');
     notice.text = part('div', 'margin-top:4px;font-size:14px;line-height:20px;color:var(--yt-spec-text-secondary,inherit)');
-    notice.button = part('button', 'height:36px;padding:0 16px;border:0;border-radius:18px;font:500 14px/36px Roboto,Arial,sans-serif;color:var(--yt-spec-text-primary,inherit);background:var(--yt-spec-badge-chip-background,rgba(128,128,128,.25));cursor:pointer');
-    notice.button.type = 'button';
-    notice.button.addEventListener('click', onButton);
+    notice.more = makeButton('Load more', loadMore);
+    notice.refresh = makeButton('Refresh Home', refreshHome);
     status.append(notice.title, notice.text);
-    notice.host.append(status, notice.button);
+    notice.host.append(status, notice.more, notice.refresh);
   };
 
   const setText = (element, text) => {
@@ -261,17 +412,40 @@
     if (notice.host) notice.host.remove();
   };
 
+  const wordsFor = state => {
+    if (state === 'paused') return ['Paused', 'The last ' + EMPTY_PAGES + ' pages from YouTube added nothing that livefly shows.'];
+    if (state === 'loading') return ['Loading related videos…', 'YouTube sent no more videos for Home. livefly gets videos related to the ones here.'];
+    if (state === 'waiting') {
+      const time = new Date(waitUntil()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      return ['End of the feed', 'livefly could not get related videos from YouTube. It does not ask again before ' + time + '.'];
+    }
+    if (state === 'more') {
+      const text = related.empty < EMPTY_PAGES ? 'livefly adds videos related to the ones here when you reach the end.' : 'The last ' + EMPTY_PAGES + ' lists of related videos had nothing new.';
+      return ['End of the feed', 'YouTube sent no more videos for Home. ' + text];
+    }
+    return ['End of the feed', related.count >= RELATED_LIMIT ? 'livefly added related videos and stops here for this visit.' : 'YouTube sent no more videos.'];
+  };
+
+  const refreshing = grid => {
+    if (!notice.from || (notice.from === grid.data && Date.now() < notice.until)) return Boolean(notice.from);
+    notice.from = null;
+    return false;
+  };
+
   const showNotice = (grid, state, tiles) => {
     if (!notice.host) makeNotice();
     const hidden = tiles.filter(tile => getComputedStyle(tile).display === 'none').length;
     const count = hidden ? ' livefly hides ' + hidden + ' of the ' + tiles.length + ' items here.' : '';
-    const loading = state === 'ended' && Boolean(notice.from) && notice.from === grid.data && Date.now() < notice.until;
-    if (!loading) notice.from = null;
+    const [title, text] = wordsFor(state);
+    const busy = refreshing(grid);
     notice.state = state;
-    setText(notice.title, state === 'ended' ? 'End of the feed' : 'Paused');
-    setText(notice.text, (state === 'ended' ? 'YouTube sent no more videos.' : 'The last ' + EMPTY_PAGES + ' pages from YouTube added nothing that livefly shows.') + count);
-    setText(notice.button, state === 'paused' ? 'Load more' : loading ? 'Loading…' : 'Refresh Home');
-    notice.button.disabled = loading;
+    setText(notice.title, title);
+    setText(notice.text, text + count);
+    notice.more.hidden = state !== 'paused' && state !== 'more';
+    notice.more.disabled = busy;
+    notice.refresh.hidden = state === 'paused' || state === 'loading';
+    notice.refresh.disabled = busy;
+    setText(notice.refresh, busy ? 'Loading…' : 'Refresh Home');
     if (grid.nextElementSibling !== notice.host) grid.after(notice.host);
   };
 
@@ -283,17 +457,35 @@
       hideNotice();
       return;
     }
-    const grid = location.pathname === '/' ? document.querySelector(HOME_GRID) : null;
-    if (!grid || !grid.getClientRects().length) return;
+    const grid = homeGrid();
+    if (!grid) return;
     if (paging.held && (!grid.contains(paging.held) || addedVisible(paging.held))) resume();
     const tiles = [...grid.querySelectorAll(GRID_TILES)];
-    const state = paging.held ? 'paused' : tiles.length && feedEnded(grid) ? 'ended' : '';
-    if (state) showNotice(grid, state, tiles);
-    else hideNotice();
+    const state = paging.held ? 'paused' : tiles.length && feedEnded(grid) ? endState(grid, tiles) : '';
+    if (!state) {
+      hideNotice();
+      return;
+    }
+    showNotice(grid, state, tiles);
+    if (state === 'more' && !refreshing(grid)) lookUpAtEnd(grid, tiles);
   };
 
   const checkSoon = () => {
     if (alive() && !timer) timer = setTimeout(check, CHECK_MS);
+  };
+
+  const onScroll = () => {
+    if (!related.busy) related.armed = true;
+    checkSoon();
+  };
+
+  const onNavigate = () => {
+    if (!related.busy) related.armed = true;
+    related.count = 0;
+    related.empty = 0;
+    related.last = null;
+    related.asked.clear();
+    checkSoon();
   };
 
   const pending = new Set();
@@ -384,7 +576,8 @@
 
   document.addEventListener('click', onClick, true);
   document.addEventListener(LIST_EVENT, onList);
-  document.addEventListener('yt-navigate-finish', checkSoon);
-  window.addEventListener('scroll', checkSoon, { passive: true });
+  document.addEventListener('yt-navigate-finish', onNavigate);
+  document.addEventListener('visibilitychange', checkSoon);
+  window.addEventListener('scroll', onScroll, { passive: true });
   checkSoon();
 })();

@@ -576,7 +576,7 @@
         yt.channels.map(entry => '[data-lf-c~="' + entry.id + '"]'),
         yt.lists.flatMap(entry => ['[data-lf-p="' + entry.id + '"]', '[data-lf-q="' + entry.id + '"]'])
       );
-    const out = marks.length ? [':is(' + YT_TILE + '):is(' + marks.join(',') + '){display:none !important}'] : [];
+    const out = marks.length ? [':is(' + YT_TILE + ',lf-probe):is(' + marks.join(',') + '){display:none !important}'] : [];
     out.push(':is(ytd-rich-section-renderer,ytd-rich-shelf-renderer)[data-lf-e]{display:none !important}');
     if (yt.shorts) out.push(':is(' + LF.YT_SHORTS + '){display:none !important}');
     if (yt.boxes) out.push(YT_HOME_VIDEOS + ' > ytd-rich-section-renderer{display:none !important}');
