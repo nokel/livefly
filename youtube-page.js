@@ -24,9 +24,13 @@
   const CHIPS = 'ytd-feed-filter-chip-bar-renderer #chips > yt-chip-cloud-chip-renderer';
   const FEED_DATA = /var ytInitialData = (\{.*?\});<\/script>/s;
   const FEED = 'contents.twoColumnBrowseResultsRenderer.tabs.0.tabRenderer.content.richGridRenderer.contents';
+  const TOKEN = 'continuationEndpoint.continuationCommand.token';
+  const BUFFER_SCREENS = 3;
+  const REFILL_CHECK_MS = 100;
   const REFILL_GAP_MS = 3000;
+  const REFILL_LIMIT_MS = 10000;
   const REFILL_TRIES = 3;
-  const NEAR_END = 1.5;
+  const REFILL_RUN = 8;
   const SCAN_LIMIT = 3000;
 
   const get = (object, path) =>
@@ -149,13 +153,17 @@
   };
 
   const refilled = new WeakSet();
-  const refill = { busy: false, at: 0, empty: 0 };
+  const spent = new WeakSet();
+  const refill = { busy: false, page: null, timer: 0, next: 0, empty: 0, run: 0 };
+
+  const contentsOf = grid => (grid.data && Array.isArray(grid.data.contents) ? grid.data.contents : []);
+
+  const isMore = entry => Boolean(entry && entry.continuationItemRenderer);
 
   const feedEnded = grid => {
-    const contents = grid.data && grid.data.contents;
-    if (!Array.isArray(contents) || grid.querySelector(LOADER)) return false;
-    const last = contents[contents.length - 1];
-    return Boolean(last) && !last.continuationItemRenderer;
+    const contents = contentsOf(grid);
+    const more = contents.find(isMore);
+    return contents.length > 0 && (more ? spent.has(more) : !grid.querySelector(LOADER));
   };
 
   const mainFeed = grid => {
@@ -163,10 +171,10 @@
     return !chips.length || chips.some(chip => chip.hasAttribute('selected') && Boolean(chip.data) && chip.data.isSelected === true);
   };
 
-  const endedHome = () => {
+  const openHome = () => {
     if (location.pathname !== '/' || document.hidden) return null;
     const grid = document.querySelector(HOME_GRID);
-    if (!grid || broken.has(grid) || !feedEnded(grid) || !mainFeed(grid)) return null;
+    if (!grid || broken.has(grid) || !mainFeed(grid)) return null;
     if (getComputedStyle(document.documentElement).getPropertyValue('--lf-yt').trim() !== '1') return null;
     return grid.getClientRects().length ? grid : null;
   };
@@ -186,57 +194,133 @@
     }
   };
 
-  const addEntries = (grid, fresh) => {
-    const contents = grid.data.contents;
-    const have = new Set(contents.map(entryVideo));
-    for (const tile of grid.querySelectorAll(GRID_TILES)) have.add(tile.getAttribute('data-lf-v') || '');
+  const videosIn = grid => {
+    const found = new Set(contentsOf(grid).map(entryVideo));
+    for (const tile of grid.querySelectorAll(GRID_TILES)) found.add(tile.getAttribute('data-lf-v') || '');
+    return found;
+  };
+
+  const newVideos = (entries, have) => {
     const probe = document.documentElement.appendChild(document.createElement('lf-probe'));
-    const add = [];
-    for (const entry of fresh) {
+    const found = [];
+    for (const entry of entries) {
       const video = entryVideo(entry);
       if (!video || have.has(video)) continue;
       have.add(video);
       probe.setAttribute('data-lf-v', video);
       probe.setAttribute('data-lf-c', channelsOf(lockupIn(entry.richItemRenderer || entry)).join(' '));
-      if (getComputedStyle(probe).display !== 'none') add.push(entry);
+      if (getComputedStyle(probe).display !== 'none') found.push(entry);
     }
     probe.remove();
-    const more = fresh.filter(entry => entry && entry.continuationItemRenderer).slice(0, 1);
+    return found;
+  };
+
+  const addEntries = (grid, fresh) => {
+    const add = newVideos(fresh, videosIn(grid));
+    const more = fresh.filter(isMore).slice(0, 1);
     if (!add.length && !more.length) return 0;
-    const next = contents.concat(add, more);
+    const next = contentsOf(grid).filter(entry => !isMore(entry)).concat(add, more);
     refilled.add(grid);
     grid.data = Object.assign({}, grid.data, { contents: next });
-    if (!grid.data || !Array.isArray(grid.data.contents) || grid.data.contents.length !== next.length) broken.add(grid);
+    if (contentsOf(grid).length !== next.length) broken.add(grid);
     dedupe(grid);
     return add.length;
   };
 
-  const refillNow = async grid => {
+  const needsMore = grid => {
+    const tiles = grid.querySelectorAll(GRID_TILES);
+    for (let index = tiles.length - 1; index >= 0; index--) {
+      if (!tiles[index].matches('[data-lf-v],[data-lf-l]')) continue;
+      const box = tiles[index].getBoundingClientRect();
+      if (box.height) return box.bottom <= innerHeight * (1 + BUFFER_SCREENS);
+    }
+    return true;
+  };
+
+  const refillDone = added => {
+    refill.busy = false;
+    refill.run++;
+    refill.empty = added ? 0 : refill.empty + 1;
+    const wait = added ? (refill.run < REFILL_RUN ? 0 : REFILL_GAP_MS) : REFILL_GAP_MS * refill.empty;
+    refill.next = Date.now() + wait;
+    if (refill.empty < REFILL_TRIES) setTimeout(refillSoon, wait);
+  };
+
+  const homeNow = async grid => {
     const data = grid.data;
     let added = 0;
     refill.busy = true;
     try {
-      const response = await fetch('/', { cache: 'no-store' });
+      const response = await fetch('/', { cache: 'no-store', signal: AbortSignal.timeout(REFILL_LIMIT_MS) });
       const found = response.ok ? FEED_DATA.exec(await response.text()) : null;
       const fresh = found ? get(JSON.parse(found[1]), FEED) : null;
-      if (Array.isArray(fresh) && alive() && endedHome() === grid && grid.data === data) added = addEntries(grid, fresh);
+      if (Array.isArray(fresh) && alive() && openHome() === grid && feedEnded(grid) && grid.data === data) added = addEntries(grid, fresh);
     } catch {
       added = 0;
     }
+    refillDone(added);
+  };
+
+  const dropPage = () => {
+    const page = refill.page;
+    if (!page) return null;
+    clearTimeout(page.timer);
+    refill.page = null;
     refill.busy = false;
-    refill.at = Date.now();
-    refill.empty = added ? 0 : refill.empty + 1;
-    if (refill.empty < REFILL_TRIES) setTimeout(refillSoon, REFILL_GAP_MS + 50);
+    return page;
+  };
+
+  const pageFailed = () => {
+    const page = dropPage();
+    if (!page) return;
+    spent.add(page.more);
+    refillDone(0);
+  };
+
+  const pageCheck = () => {
+    if (!refill.page || contentsOf(refill.page.grid).includes(refill.page.more)) return;
+    const page = dropPage();
+    refillDone(newVideos(contentsOf(page.grid), page.have).length);
+  };
+
+  const pageNow = grid => {
+    const more = contentsOf(grid).find(isMore);
+    const loader = grid.querySelector(LOADER);
+    const token = more && get(more.continuationItemRenderer, TOKEN);
+    if (!token || !loader || typeof loader.triggerContinuation !== 'function' || get(dataOf(loader), TOKEN) !== token) return;
+    refill.busy = true;
+    refill.page = { grid, more, have: videosIn(grid), timer: setTimeout(pageFailed, REFILL_LIMIT_MS) };
+    refilled.add(grid);
+    try {
+      if (loader.spinnerActive !== true) loader.triggerContinuation();
+    } catch {
+      pageFailed();
+    }
+  };
+
+  const refillCheck = () => {
+    refill.timer = 0;
+    if (!alive()) return;
+    if (refill.page) {
+      pageCheck();
+      return;
+    }
+    if (refill.busy || refill.empty >= REFILL_TRIES || Date.now() < refill.next) return;
+    const grid = openHome();
+    if (!grid || !contentsOf(grid).length) return;
+    if (!needsMore(grid)) refill.run = 0;
+    else if (feedEnded(grid)) homeNow(grid);
+    else pageNow(grid);
   };
 
   const refillSoon = () => {
-    if (!alive() || refill.busy || refill.empty >= REFILL_TRIES || Date.now() - refill.at < REFILL_GAP_MS) return;
-    const grid = endedHome();
-    if (grid && grid.querySelector(':scope > #contents').getBoundingClientRect().bottom <= innerHeight * (1 + NEAR_END)) refillNow(grid);
+    if (alive() && !refill.timer) refill.timer = setTimeout(refillCheck, REFILL_CHECK_MS);
   };
 
   const onNavigate = () => {
+    dropPage();
     refill.empty = 0;
+    refill.run = 0;
     refillSoon();
   };
 
