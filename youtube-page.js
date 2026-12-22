@@ -13,6 +13,7 @@
   const VIDEO = /^[A-Za-z0-9_-]{11}$/;
   const CHANNEL = /^UC[A-Za-z0-9_-]{22}$/;
   const LIST_ID = /^[A-Za-z0-9_-]{2,64}$/;
+  const MIX_START = /^RD(?:MM|AMVM)?([A-Za-z0-9_-]{11})$/;
   const VIDEO_TYPE = 'LOCKUP_CONTENT_TYPE_VIDEO';
   const KINDS = { NOT_INTERESTED: 'video', HIDE: 'video', REMOVE: 'channel' };
   const MENUS = ['metadata.lockupMetadataViewModel.menuButton.buttonViewModel.onTap.innertubeCommand', 'menuOnTap.innertubeCommand'];
@@ -300,23 +301,31 @@
     return add.length;
   };
 
-  const seedIn = tiles =>
-    tiles.find(tile => {
-      const data = dataOf(tile);
-      const video = tile.getAttribute('data-lf-v') || '';
-      return data && !related.used.has(data) && VIDEO.test(video) && !related.asked.has(video) && tile.offsetHeight > 0;
-    });
+  const mixStart = tile => {
+    const found = MIX_START.exec(tile.getAttribute('data-lf-p') || '');
+    return found ? found[1] : '';
+  };
+
+  const seedIn = tiles => {
+    for (const startOf of [tile => tile.getAttribute('data-lf-v') || '', mixStart]) {
+      for (const tile of tiles) {
+        const video = startOf(tile);
+        const data = VIDEO.test(video) && !related.asked.has(video) ? dataOf(tile) : null;
+        if (data && !related.used.has(data) && tile.offsetHeight > 0) return { data, video };
+      }
+    }
+    return null;
+  };
 
   const lookUp = async (grid, seed) => {
     const data = grid.data;
-    const video = seed.getAttribute('data-lf-v');
     related.busy = true;
     related.armed = false;
     related.count++;
-    related.used.add(dataOf(seed));
-    related.asked.add(video);
+    related.used.add(seed.data);
+    related.asked.add(seed.video);
     try {
-      const entries = await relatedTo(video);
+      const entries = await relatedTo(seed.video);
       if (alive() && active() && homeGrid() === grid && grid.data === data && feedEnded(grid) && mainFeed(grid)) {
         related.empty = addVideos(grid, entries) ? 0 : related.empty + 1;
       }
