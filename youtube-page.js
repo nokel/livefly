@@ -31,6 +31,7 @@
   const REFILL_LIMIT_MS = 10000;
   const REFILL_TRIES = 3;
   const REFILL_RUN = 8;
+  const HOME_FETCHES = 4;
   const SCAN_LIMIT = 3000;
 
   const get = (object, path) =>
@@ -154,7 +155,7 @@
 
   const refilled = new WeakSet();
   const spent = new WeakSet();
-  const refill = { busy: false, page: null, timer: 0, next: 0, empty: 0, run: 0 };
+  const refill = { busy: false, page: null, timer: 0, late: 0, next: 0, empty: 0, run: 0 };
 
   const contentsOf = grid => (grid.data && Array.isArray(grid.data.contents) ? grid.data.contents : []);
 
@@ -237,28 +238,39 @@
     return true;
   };
 
-  const refillDone = added => {
+  const refillDone = (added, more = false) => {
     refill.busy = false;
     refill.run++;
-    refill.empty = added ? 0 : refill.empty + 1;
-    const wait = added ? (refill.run < REFILL_RUN ? 0 : REFILL_GAP_MS) : REFILL_GAP_MS * refill.empty;
+    if (added) refill.empty = 0;
+    else if (!more) refill.empty = Math.min(refill.empty + 1, REFILL_TRIES);
+    const wait = added || more ? (refill.run < REFILL_RUN ? 0 : REFILL_GAP_MS) : REFILL_GAP_MS * refill.empty;
     refill.next = Date.now() + wait;
-    if (refill.empty < REFILL_TRIES) setTimeout(refillSoon, wait);
+    if (added || more || refill.empty < REFILL_TRIES) setTimeout(refillSoon, wait);
+  };
+
+  const homeEntries = async () => {
+    const response = await fetch('/', { cache: 'no-store', signal: AbortSignal.timeout(REFILL_LIMIT_MS) });
+    const found = response.ok ? FEED_DATA.exec(await response.text()) : null;
+    const entries = found ? get(JSON.parse(found[1]), FEED) : null;
+    return Array.isArray(entries) ? entries : [];
   };
 
   const homeNow = async grid => {
     const data = grid.data;
     let added = 0;
+    let more = false;
     refill.busy = true;
     try {
-      const response = await fetch('/', { cache: 'no-store', signal: AbortSignal.timeout(REFILL_LIMIT_MS) });
-      const found = response.ok ? FEED_DATA.exec(await response.text()) : null;
-      const fresh = found ? get(JSON.parse(found[1]), FEED) : null;
-      if (Array.isArray(fresh) && alive() && openHome() === grid && feedEnded(grid) && grid.data === data) added = addEntries(grid, fresh);
+      const results = await Promise.allSettled(Array.from({ length: HOME_FETCHES }, homeEntries));
+      const fresh = results.flatMap(result => (result.status === 'fulfilled' ? result.value : []));
+      if (fresh.length && alive() && openHome() === grid && feedEnded(grid) && grid.data === data) {
+        added = addEntries(grid, fresh);
+        more = fresh.some(isMore);
+      }
     } catch {
       added = 0;
     }
-    refillDone(added);
+    refillDone(added, more);
   };
 
   const dropPage = () => {
@@ -305,7 +317,7 @@
       pageCheck();
       return;
     }
-    if (refill.busy || refill.empty >= REFILL_TRIES || Date.now() < refill.next) return;
+    if (refill.busy || Date.now() < refill.next) return;
     const grid = openHome();
     if (!grid || !contentsOf(grid).length) return;
     if (!needsMore(grid)) refill.run = 0;
@@ -315,6 +327,17 @@
 
   const refillSoon = () => {
     if (alive() && !refill.timer) refill.timer = setTimeout(refillCheck, REFILL_CHECK_MS);
+  };
+
+  const onScroll = () => {
+    const wait = refill.next - Date.now();
+    if (wait > 0 && refill.empty >= REFILL_TRIES && !refill.late) {
+      refill.late = setTimeout(() => {
+        refill.late = 0;
+        refillSoon();
+      }, wait);
+    }
+    refillSoon();
   };
 
   const onNavigate = () => {
@@ -415,5 +438,5 @@
   document.addEventListener(LIST_EVENT, onList);
   document.addEventListener('yt-navigate-finish', onNavigate);
   document.addEventListener('visibilitychange', refillSoon);
-  window.addEventListener('scroll', refillSoon, { passive: true });
+  window.addEventListener('scroll', onScroll, { passive: true });
 })();
